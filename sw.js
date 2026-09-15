@@ -1,6 +1,6 @@
 // Offline support: keeps a copy of the app on the tablet.
 // Change the version number after uploading a new index.html to force an update.
-const CACHE = 'visit-report-v1';
+const CACHE = 'visit-report-v2';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
