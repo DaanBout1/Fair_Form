@@ -792,15 +792,15 @@ const MS = {
   site:   '',
   list:   'BFX Connect',
 };
-const APP_VERSION = '2026-12-11 · SharePoint';
+const APP_VERSION = '2026-12-11b · SharePoint';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const listOnly = () => !!(MS.siteId && MS.listId);
 const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
   + (listOnly() ? 'Lists.SelectedOperations.Selected' : 'Sites.Selected');
 const POLL_MS = 5 * 60 * 1000;                                // look for changes every 5 minutes
-const PKCE_KEY = 'bf-pkce', IDS_KEY = 'bf-ids', LAST_KEY = 'bf-lastpull';
+const PKCE_KEY = 'bf-pkce', IDS_KEY = 'bf-ids', LAST_KEY = 'bf-lastpull', FIELDS_KEY = 'bf-fields';
 
-let session = null, ids = {}, syncing = false, needsSignIn = false, pollTimer = null, listFilter = 'all';
+let session = null, ids = {}, fieldMap = null, syncing = false, needsSignIn = false, pollTimer = null, listFilter = 'all';
 const configured = () => !MS.tenant.startsWith('TENANT') && !MS.client.startsWith('CLIENT') && (listOnly() || !!MS.site);
 const signedIn = () => !!session?.refresh_token;
 
@@ -914,13 +914,36 @@ async function resolveIds() {
   return ids;
 }
 
+// ---------- the list's own column names ----------
+// A list made from Excel often gets internal names like field_1, so never assume them.
+const FIELD_KEYS = ['Title', 'ReportId', 'VisitDate', 'Company', 'Role', 'JobTitle', 'Email', 'Phone',
+  'Website', 'Address', 'BusinessUnits', 'Description', 'BurgaflexContact', 'Facility', 'Priority',
+  'CardStatus', 'Device', 'SavedAt'];
+const norm = v => (v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+async function resolveFields() {
+  if (fieldMap) return fieldMap;
+  const cached = store.load(FIELDS_KEY, null);
+  if (cached) { fieldMap = cached; return fieldMap; }
+  const cols = (await graphJson(`/sites/${ids.site}/lists/${ids.list}/columns?$select=name,displayName`)).value || [];
+  const map = {}, missing = [];
+  for (const k of FIELD_KEYS) {
+    const hit = cols.find(c => norm(c.name) === norm(k)) || cols.find(c => norm(c.displayName) === norm(k));
+    if (hit) map[k] = hit.name; else missing.push(k);
+  }
+  if (!map.Title) map.Title = 'Title';
+  if (!map.ReportId) throw new Error('The list has no ReportId column. Add it, then tap Sync now.');
+  fieldMap = map; store.save(FIELDS_KEY, map);
+  if (missing.length) toast('Not found in the list, so these stay empty: ' + missing.join(', '), 8000);
+  return fieldMap;
+}
+
 // ---------- record <-> list item ----------
 const unitLabels = r => BRANDS.filter(b => (r.brands || []).includes(b.id)).map(b => b.label);
 const PRIO_BACK = { High: 'high', Medium: 'medium', Low: 'low' };
 const STATUS_BACK = { 'No card': 'none', 'Card not read yet': 'pending', 'Card read': 'done', 'Reading failed': 'error' };
 
 function toFields(r) {
-  return {
+  const values = {
     Title: r.name || '', ReportId: r.id, VisitDate: r.date || null, Company: r.company || '',
     Role: r.role || '', JobTitle: r.ocr?.jobTitle || '', Email: r.email || '', Phone: r.ocr?.phone || '',
     Website: r.ocr?.website || '', Address: r.ocr?.address || '', BusinessUnits: unitLabels(r).join(', '),
@@ -928,9 +951,14 @@ function toFields(r) {
     Priority: PRIO[r.priority] || '', CardStatus: STATUS[r.ocr?.status || 'none'][0],
     Device: r.tablet || '', SavedAt: r.created || null,
   };
+  const out = {};
+  for (const k of FIELD_KEYS) if (fieldMap[k] !== undefined) out[fieldMap[k]] = values[k];
+  return out;
 }
 function fromItem(item, local) {
-  const f = item.fields || {};
+  const raw = item.fields || {};
+  const f = {};
+  for (const k of FIELD_KEYS) f[k] = fieldMap[k] !== undefined ? raw[fieldMap[k]] : undefined;
   const who = item.createdBy?.user || {};
   return Object.assign({}, local, {
     id: f.ReportId, name: f.Title || '', company: f.Company || '', role: f.Role || '',
@@ -992,7 +1020,7 @@ async function pullChanges() {
       const when = item.lastModifiedDateTime || '';
       if (when > newest) newest = when;
       if (when <= since) { done = true; continue; }
-      const rid = item.fields?.ReportId; if (!rid) continue;
+      const rid = item.fields?.[fieldMap.ReportId]; if (!rid) continue;
       const local = await dbGet(rid);
       if (local?.sync?.state === 'pending') continue;              // our own unsent change wins
       if (local && local.sync?.serverAt === when && local.itemId) continue;
@@ -1008,6 +1036,7 @@ async function syncNow(manual) {
   syncing = true; renderSync();
   try {
     await resolveIds();
+    await resolveFields();
     await pushPending();
     const got = await pullChanges();
     if (manual) toast('Synchronised');
@@ -1047,7 +1076,8 @@ $('a_close').onclick = () => $('account').close();
 $('a_sync').onclick = async () => { $('account').close(); await syncNow(true); };
 $('a_out').onclick = () => {
   if (!confirm('Sign out on this device? Reports that have not been sent yet stay on this device.')) return;
-  saveSession(null); needsSignIn = false; store.save(LAST_KEY, null); store.save(IDS_KEY, null);
+  saveSession(null); needsSignIn = false; fieldMap = null;
+  store.save(LAST_KEY, null); store.save(IDS_KEY, null); store.save(FIELDS_KEY, null);
   $('account').close(); renderSync(); renderList(); toast('Signed out');
 };
 document.querySelectorAll('#filterChips .chip').forEach(c => c.addEventListener('click', () => {
