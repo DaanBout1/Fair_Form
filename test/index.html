@@ -573,7 +573,7 @@ function grabFrame() {
 }
 $('camShoot').onclick = () => {
   if (!$('camVideo').videoWidth) return;
-  readForm(); current.photo = grabFrame(); current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.ocr = { status: 'pending' };
+  readForm(); current.photo = grabFrame(); current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.cardLinkDone = false; current.cardLinkFailed = false; current.ocr = { status: 'pending' };
   closeCamera(); renderCard();
 };
 $('camCancel').onclick = closeCamera;
@@ -582,11 +582,11 @@ window.addEventListener('resize', () => { if (!$('cam').hidden) layoutGuide(); }
 $('takePhoto').onclick = openCamera;
 async function onPhoto(e) {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { readForm(); current.photo = await fileToJpeg(f); current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.ocr = { status: 'pending' }; renderCard(); }
+  try { readForm(); current.photo = await fileToJpeg(f); current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.cardLinkDone = false; current.cardLinkFailed = false; current.ocr = { status: 'pending' }; renderCard(); }
   catch { toast('The photo could not be loaded. Please take the photo again.', 4000); }
 }
 $('camInput').onchange = onPhoto;
-$('cardRemove').onclick = () => { readForm(); current.photo = null; current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.ocr = { status: 'none' }; renderCard(); };
+$('cardRemove').onclick = () => { readForm(); current.photo = null; current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.cardLinkDone = false; current.cardLinkFailed = false; current.ocr = { status: 'none' }; renderCard(); };
 $('readNowBtn').onclick = async () => {
   readForm(); toast('Reading card...', 0); $('readNowBtn').disabled = true;
   try { await processCard(current); loadForm(current); toast('Card read. Please check the fields.'); }
@@ -644,7 +644,7 @@ async function processCard(rec) {
   applyOcr(rec, j);
   const b = j.card_box;
   if (b && b.width > 0.15 && b.height > 0.1 && b.width <= 1 && b.height <= 1) {
-    try { rec.cardImage = await cropPhoto(src, b); rec.cardPath = null; rec.cardUrl = ''; } catch {} // original photo stays on this device either way
+    try { rec.cardImage = await cropPhoto(src, b); rec.cardPath = null; rec.cardUrl = ''; rec.cardLinkDone = false; rec.cardLinkFailed = false; } catch {} // original photo stays on this device either way
   }
 }
 function applyOcr(rec, j) { // only fills empty fields; typed information is never overwritten
@@ -793,7 +793,7 @@ const MS = {
   site:   '',
   list:   'BFX Connect',
 };
-const APP_VERSION = '2026-12-11e · cards';
+const APP_VERSION = '2026-12-11g · cards';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const listOnly = () => !!(MS.siteId && MS.listId);
 const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
@@ -958,10 +958,23 @@ function toFields(r) {
   };
   const out = {};
   for (const k of FIELD_KEYS) if (fieldMap[k] !== undefined) out[fieldMap[k]] = values[k];
-  if (fieldMap.CardPhoto && r.cardUrl) {
-    out[fieldMap.CardPhoto] = fieldMap._cardIsLink ? { Url: r.cardUrl, Description: 'Business card' } : r.cardUrl;
-  }
   return out;
+}
+
+// SharePoint is fussy about hyperlink columns, so the link goes in its own call,
+// after the row exists. If it will not take any shape, the row still stands and
+// the photo is still in the library.
+async function writeCardLink(r, itemId) {
+  if (!fieldMap.CardPhoto || !r.cardUrl || r.cardLinkDone || r.cardLinkFailed) return;
+  const shapes = [{ Url: r.cardUrl, Description: 'Business card' }, { Url: r.cardUrl }, r.cardUrl];
+  for (const value of shapes) {
+    const res = await graph(`/sites/${ids.site}/lists/${ids.list}/items/${itemId}/fields`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ [fieldMap.CardPhoto]: value }),
+    });
+    if (res.ok) { r.cardLinkDone = true; return; }
+  }
+  r.cardLinkFailed = true;   // do not keep retrying every five minutes
 }
 function cardLink(raw) {
   const v = fieldMap.CardPhoto ? raw[fieldMap.CardPhoto] : null;
@@ -1006,7 +1019,8 @@ async function uploadCard(r) {
   r.cardUrl = item.webUrl || '';
 }
 async function ensurePhoto(r) {            // fetch a card belonging to someone else's report, on demand
-  if (r.photo || r.cardImage || !r.cardUrl || !signedIn() || !MS.cardsListId) return r;
+  const hasCard = !!r.cardUrl || (r.ocr?.status && r.ocr.status !== 'none');
+  if (r.photo || r.cardImage || !hasCard || !signedIn() || !MS.cardsListId) return r;
   try {
     const res = await graph(`${cardPath()}/${encodeURIComponent(cardFile(r))}:/content`);
     if (!res.ok) return r;
@@ -1050,9 +1064,11 @@ async function pushPending(retried) {
       }
       item = await res.json();
     }
+    try { await writeCardLink(r, item.id); } catch {}
     const fresh = await dbGet(r.id);
     if (!fresh || fresh.sync?.stamp !== r.sync?.stamp) continue;   // changed again while sending
     fresh.itemId = item.id; fresh.cardUrl = r.cardUrl || fresh.cardUrl || '';
+    fresh.cardLinkDone = r.cardLinkDone; fresh.cardLinkFailed = r.cardLinkFailed;
     if (!fresh.ownerEmail && session?.user?.email) fresh.ownerEmail = session.user.email;
     fresh.sync = { state: 'synced', serverAt: new Date().toISOString() };
     await dbPut(fresh);
