@@ -573,7 +573,7 @@ function grabFrame() {
 }
 $('camShoot').onclick = () => {
   if (!$('camVideo').videoWidth) return;
-  readForm(); current.photo = grabFrame(); current.cardImage = null; current.cardPath = null; current.ocr = { status: 'pending' };
+  readForm(); current.photo = grabFrame(); current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.ocr = { status: 'pending' };
   closeCamera(); renderCard();
 };
 $('camCancel').onclick = closeCamera;
@@ -582,11 +582,11 @@ window.addEventListener('resize', () => { if (!$('cam').hidden) layoutGuide(); }
 $('takePhoto').onclick = openCamera;
 async function onPhoto(e) {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { readForm(); current.photo = await fileToJpeg(f); current.cardImage = null; current.cardPath = null; current.ocr = { status: 'pending' }; renderCard(); }
+  try { readForm(); current.photo = await fileToJpeg(f); current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.ocr = { status: 'pending' }; renderCard(); }
   catch { toast('The photo could not be loaded. Please take the photo again.', 4000); }
 }
 $('camInput').onchange = onPhoto;
-$('cardRemove').onclick = () => { readForm(); current.photo = null; current.cardImage = null; current.cardPath = null; current.ocr = { status: 'none' }; renderCard(); };
+$('cardRemove').onclick = () => { readForm(); current.photo = null; current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.ocr = { status: 'none' }; renderCard(); };
 $('readNowBtn').onclick = async () => {
   readForm(); toast('Reading card...', 0); $('readNowBtn').disabled = true;
   try { await processCard(current); loadForm(current); toast('Card read. Please check the fields.'); }
@@ -644,7 +644,7 @@ async function processCard(rec) {
   applyOcr(rec, j);
   const b = j.card_box;
   if (b && b.width > 0.15 && b.height > 0.1 && b.width <= 1 && b.height <= 1) {
-    try { rec.cardImage = await cropPhoto(src, b); rec.cardPath = null; } catch {} // original photo stays on this device either way
+    try { rec.cardImage = await cropPhoto(src, b); rec.cardPath = null; rec.cardUrl = ''; } catch {} // original photo stays on this device either way
   }
 }
 function applyOcr(rec, j) { // only fills empty fields; typed information is never overwritten
@@ -662,7 +662,7 @@ $('readAllBtn').onclick = async () => {
   for (let i = 0; i < pending.length; i++) {
     toast(`Reading card ${i + 1} of ${pending.length}...`, 0);
     const r = pending[i];
-    try { await processCard(r); ok++; }
+    try { await ensurePhoto(r); await processCard(r); ok++; }
     catch (err) { r.ocr = { ...(r.ocr || {}), status: 'error' }; fail++; if (/API key|internet/.test(err.message)) { await dbPut(r); toast(err.message, 5000); break; } }
     r.updated = new Date().toISOString(); if (signedIn()) markPending(r); await dbPut(r); renderList();
   }
@@ -696,7 +696,7 @@ async function renderList() {
 }
 $('leads').onclick = async e => {
   const ed = e.target.dataset.edit, del = e.target.dataset.del;
-  if (ed) { await syncNow(); loadForm(await dbGet(ed)); show('form'); }
+  if (ed) { await syncNow(); loadForm(await ensurePhoto(await dbGet(ed))); show('form'); }
   if (del && confirm('Delete this report permanently?')) {
     await deleteRemote(del);
     await dbDel(del); renderList(); refreshCount(); renderSync(); toast('Report deleted');
@@ -706,6 +706,7 @@ $('exportXlsx').onclick = async () => {
   if (signedIn()) { toast('Collecting the latest reports...', 0); await syncNow(); }
   const all = (await dbAll()).sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   if (!all.length) { toast('There are no reports to download yet.'); return; }
+  if (signedIn()) { toast('Collecting business cards...', 0); for (const r of all) await ensurePhoto(r); }
   const head = ['Date', 'Contact name', 'Company', 'Business card', 'Role in the company', 'Job title (from card)', 'E-mail', 'Phone', 'Website', 'Address', ...BRANDS.map(b => b.label),
     'Description', 'Burgaflex Group contact', 'Assigned facility', 'Priority', 'Card status', 'Tablet', 'Recorded by', 'Saved at'];
   const rows = all.map(r => [fmtDate(r.date), r.name, r.company, (r.cardImage || r.photo) ? '' : 'No card', r.role, r.ocr?.jobTitle || '', r.email, r.ocr?.phone, r.ocr?.website, r.ocr?.address,
@@ -792,7 +793,7 @@ const MS = {
   site:   '',
   list:   'BFX Connect',
 };
-const APP_VERSION = '2026-12-11c · app', APP_PATH = 'app';
+const APP_VERSION = '2026-12-11d · cards';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const listOnly = () => !!(MS.siteId && MS.listId);
 const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
@@ -924,16 +925,20 @@ async function resolveFields() {
   if (fieldMap) return fieldMap;
   const cached = store.load(FIELDS_KEY, null);
   if (cached) { fieldMap = cached; return fieldMap; }
-  const cols = (await graphJson(`/sites/${ids.site}/lists/${ids.list}/columns?$select=name,displayName`)).value || [];
+  const cols = (await graphJson(`/sites/${ids.site}/lists/${ids.list}/columns?$select=name,displayName,hyperlinkOrPicture`)).value || [];
   const map = {}, missing = [];
   for (const k of FIELD_KEYS) {
     const hit = cols.find(c => norm(c.name) === norm(k)) || cols.find(c => norm(c.displayName) === norm(k));
     if (hit) map[k] = hit.name; else missing.push(k);
   }
+  const card = cols.find(c => norm(c.name) === 'cardphoto' || norm(c.displayName) === 'cardphoto'
+                           || norm(c.displayName) === 'businesscard');
+  if (card) { map.CardPhoto = card.name; map._cardIsLink = !!card.hyperlinkOrPicture; }
   if (!map.Title) map.Title = 'Title';
   if (!map.ReportId) throw new Error('The list has no ReportId column. Add it, then tap Sync now.');
   fieldMap = map; store.save(FIELDS_KEY, map);
-  if (missing.length) toast('Not found in the list, so these stay empty: ' + missing.join(', '), 8000);
+  const gone = missing.filter(k => k !== 'CardPhoto');
+  if (gone.length) toast('Not found in the list, so these stay empty: ' + gone.join(', '), 8000);
   return fieldMap;
 }
 
@@ -953,7 +958,14 @@ function toFields(r) {
   };
   const out = {};
   for (const k of FIELD_KEYS) if (fieldMap[k] !== undefined) out[fieldMap[k]] = values[k];
+  if (fieldMap.CardPhoto && r.cardUrl) {
+    out[fieldMap.CardPhoto] = fieldMap._cardIsLink ? { Url: r.cardUrl, Description: 'Business card' } : r.cardUrl;
+  }
   return out;
+}
+function cardLink(raw) {
+  const v = fieldMap.CardPhoto ? raw[fieldMap.CardPhoto] : null;
+  return typeof v === 'string' ? v : (v?.Url || '');
 }
 function fromItem(item, local) {
   const raw = item.fields || {};
@@ -971,16 +983,45 @@ function fromItem(item, local) {
       phone: f.Phone || '', website: f.Website || '', address: f.Address || '',
     }),
     photo: local?.photo || null, cardImage: local?.cardImage || null,
-    itemId: item.id, owner: who.email || who.displayName || '', ownerEmail: who.email || who.displayName || '',
+    itemId: item.id, cardUrl: cardLink(raw) || local?.cardUrl || '',
+    owner: who.email || who.displayName || '', ownerEmail: who.email || who.displayName || '',
     sync: { state: 'synced', serverAt: item.lastModifiedDateTime },
   });
 }
-async function ensurePhoto(r) { return r; }   // photos stay on the device that took them, for now
+const cardFile = r => `${r.id}.jpg`;
+const cardPath = () => `/sites/${ids.site}/lists/${MS.cardsListId}/drive/root:`;
+const dataUrlToBlob = u => fetch(u).then(x => x.blob());
+
+async function uploadCard(r) {
+  const src = r.cardImage || r.photo;
+  if (!src || !MS.cardsListId || r.cardUrl) return;
+  const res = await graph(`${cardPath()}/${encodeURIComponent(cardFile(r))}:/content`, {
+    method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: await dataUrlToBlob(src),
+  });
+  if (!res.ok) {
+    if (res.status === 403) throw new Error('No access to the Business Cards library. Ask IT to grant this app access to it as well.');
+    throw new Error(`Uploading the business card failed (${res.status}).`);
+  }
+  const item = await res.json();
+  r.cardUrl = item.webUrl || '';
+}
+async function ensurePhoto(r) {            // fetch a card belonging to someone else's report, on demand
+  if (r.photo || r.cardImage || !r.cardUrl || !signedIn() || !MS.cardsListId) return r;
+  try {
+    const res = await graph(`${cardPath()}/${encodeURIComponent(cardFile(r))}:/content`);
+    if (!res.ok) return r;
+    const blob = await res.blob();
+    r.cardImage = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
+    await dbPut(r);
+  } catch {}
+  return r;
+}
 
 // ---------- sending and receiving ----------
 async function pushPending() {
   const pending = (await dbAll()).filter(r => r.sync?.state === 'pending');
   for (const r of pending) {
+    await uploadCard(r);
     const fields = toFields(r);
     let item;
     if (r.itemId) {
@@ -998,7 +1039,7 @@ async function pushPending() {
     }
     const fresh = await dbGet(r.id);
     if (!fresh || fresh.sync?.stamp !== r.sync?.stamp) continue;   // changed again while sending
-    fresh.itemId = item.id;
+    fresh.itemId = item.id; fresh.cardUrl = r.cardUrl || fresh.cardUrl || '';
     if (!fresh.ownerEmail && session?.user?.email) fresh.ownerEmail = session.user.email;
     fresh.sync = { state: 'synced', serverAt: new Date().toISOString() };
     await dbPut(fresh);
