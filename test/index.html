@@ -39,6 +39,7 @@
   .chip[aria-pressed="true"]{background:var(--blue);border-color:var(--blue);color:#fff}
   .owner{font-size:13px;color:var(--muted);margin-top:3px}
   .st-local{background:#FFF8EC;color:#8F5000}
+  #l_go svg{width:19px;height:19px;stroke:none}
   .btn-ms{width:100%;min-height:52px;font-size:16px;margin-top:16px;border-color:#8C8C8C}
   .btn-ms svg{width:21px;height:21px;stroke:none}
   .or{display:flex;align-items:center;gap:12px;margin:20px 0 4px;color:var(--muted);font-size:13px}
@@ -327,40 +328,20 @@
 
 <dialog id="login">
   <h2>Sign in</h2>
-  <p class="dlg-note">Sign in to send reports to the central database and see everyone's reports. Without signing in, the app keeps working on this device only.</p>
-  <button class="btn btn-ms" id="l_ms"><svg viewBox="0 0 23 23" aria-hidden="true"><path fill="#f25022" d="M1 1h10v10H1z"/><path fill="#7fba00" d="M12 1h10v10H12z"/><path fill="#00a4ef" d="M1 12h10v10H1z"/><path fill="#ffb900" d="M12 12h10v10H12z"/></svg>Sign in with Microsoft</button>
-  <div class="or"><span>or sign in with a password</span></div>
-  <label for="l_email">E-mail address</label>
-  <input id="l_email" type="email" autocomplete="username" placeholder="name@company.com">
-  <label for="l_pass">Password</label>
-  <input id="l_pass" type="password" autocomplete="current-password">
-  <div class="dlg-err" id="loginError" hidden></div>
+  <p class="dlg-note">Sign in with your work account to send reports to SharePoint and see everyone's reports. Without signing in, the app keeps working on this device only.</p>
+  <p class="dlg-note" id="msName"></p>
   <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px">
     <button class="btn" id="l_cancel">Cancel</button>
-    <button class="btn btn-primary" id="l_go">Sign in</button>
-  </div>
-</dialog>
-
-<dialog id="setpw">
-  <h2 id="pwTitle">Choose a password</h2>
-  <p class="dlg-note" id="pwNote">Pick a password for this app, so you can sign in again later on any device.</p>
-  <label for="p_new">New password</label>
-  <input id="p_new" type="password" autocomplete="new-password">
-  <label for="p_again">Repeat password</label>
-  <input id="p_again" type="password" autocomplete="new-password">
-  <div class="dlg-err" id="pwError" hidden></div>
-  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px">
-    <button class="btn" id="p_cancel">Later</button>
-    <button class="btn btn-primary" id="p_save">Save password</button>
+    <button class="btn btn-primary" id="l_go"><svg viewBox="0 0 23 23" aria-hidden="true"><path fill="#f25022" d="M1 1h10v10H1z"/><path fill="#7fba00" d="M12 1h10v10H12z"/><path fill="#00a4ef" d="M1 12h10v10H1z"/><path fill="#ffb900" d="M12 12h10v10H12z"/></svg>Sign in with Microsoft</button>
   </div>
 </dialog>
 
 <dialog id="account">
   <h2>Central database</h2>
-  <p class="dlg-note">Reports are saved on this device first and sent automatically when there is a connection.</p>
+  <p class="dlg-note">Reports are saved on this device first and sent to SharePoint automatically when there is a connection.</p>
+  <p class="dlg-note"><strong id="a_who"></strong></p>
   <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px">
     <button class="btn btn-danger" id="a_out">Sign out</button>
-    <button class="btn" id="a_pw">Change password</button>
     <button class="btn" id="a_close">Close</button>
     <button class="btn btn-primary" id="a_sync">Sync now</button>
   </div>
@@ -680,7 +661,7 @@ $('readAllBtn').onclick = async () => {
   for (let i = 0; i < pending.length; i++) {
     toast(`Reading card ${i + 1} of ${pending.length}...`, 0);
     const r = pending[i];
-    try { await ensurePhoto(r); await processCard(r); ok++; }
+    try { await processCard(r); ok++; }
     catch (err) { r.ocr = { ...(r.ocr || {}), status: 'error' }; fail++; if (/API key|internet/.test(err.message)) { await dbPut(r); toast(err.message, 5000); break; } }
     r.updated = new Date().toISOString(); if (signedIn()) markPending(r); await dbPut(r); renderList();
   }
@@ -714,9 +695,9 @@ async function renderList() {
 }
 $('leads').onclick = async e => {
   const ed = e.target.dataset.edit, del = e.target.dataset.del;
-  if (ed) { await syncNow(); loadForm(await ensurePhoto(await dbGet(ed))); show('form'); }
+  if (ed) { await syncNow(); loadForm(await dbGet(ed)); show('form'); }
   if (del && confirm('Delete this report permanently?')) {
-    if (signedIn()) { try { await authFetch(`/rest/v1/${TABLE}?report_id=eq.${encodeURIComponent(del)}`, { method: 'DELETE' }); } catch {} }
+    await deleteRemote(del);
     await dbDel(del); renderList(); refreshCount(); renderSync(); toast('Report deleted');
   }
 };
@@ -724,7 +705,6 @@ $('exportXlsx').onclick = async () => {
   if (signedIn()) { toast('Collecting the latest reports...', 0); await syncNow(); }
   const all = (await dbAll()).sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   if (!all.length) { toast('There are no reports to download yet.'); return; }
-  if (signedIn()) { toast('Collecting business cards...', 0); for (const r of all) await ensurePhoto(r); }
   const head = ['Date', 'Contact name', 'Company', 'Business card', 'Role in the company', 'Job title (from card)', 'E-mail', 'Phone', 'Website', 'Address', ...BRANDS.map(b => b.label),
     'Description', 'Burgaflex Group contact', 'Assigned facility', 'Priority', 'Card status', 'Tablet', 'Recorded by', 'Saved at'];
   const rows = all.map(r => [fmtDate(r.date), r.name, r.company, (r.cardImage || r.photo) ? '' : 'No card', r.role, r.ocr?.jobTitle || '', r.email, r.ocr?.phone, r.ocr?.website, r.ocr?.address,
@@ -785,253 +765,267 @@ window.addEventListener('online', renderCard); window.addEventListener('offline'
   startSync();
   askForSettings();
 })();
-// ================= CENTRAL DATABASE (Supabase) =================
-const SUPA_URL = 'https://vkaeypgglovgkyyjnvpu.supabase.co';
-const SUPA_KEY = 'sb_publishable_sGxhT6xcR4XaYvIzEI3euA_2Ez8xoKL';
-const TABLE = 'exhibition_visits', BUCKET = 'business-cards';
-const POLL_MS = 30000;
+// ================= CENTRAL DATABASE (SharePoint via Microsoft Graph) =================
+// Fill these in once; none of them are secret.
+const MS = {
+  tenant: 'TENANT-ID',                                        // Directory (tenant) ID
+  client: 'CLIENT-ID',                                        // Application (client) ID
+  site:   'https://CONTOSO.sharepoint.com/sites/SITENAME',    // the team site
+  list:   'BFX Connect',                                      // the list on that site
+};
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/Sites.Selected';
+const POLL_MS = 5 * 60 * 1000;                                // look for changes every 5 minutes
+const PKCE_KEY = 'bf-pkce', IDS_KEY = 'bf-ids', LAST_KEY = 'bf-lastpull';
 
-let session = null, syncing = false, pollTimer = null, listFilter = 'all';
-
-function loadSession() { try { session = JSON.parse(localStorage.getItem('bf-session') || 'null'); } catch { session = null; } }
-function saveSession(s) { session = s; try { s ? localStorage.setItem('bf-session', JSON.stringify(s)) : localStorage.removeItem('bf-session'); } catch {} }
+let session = null, ids = {}, syncing = false, needsSignIn = false, pollTimer = null, listFilter = 'all';
+const configured = () => !MS.tenant.startsWith('TENANT') && !MS.client.startsWith('CLIENT');
 const signedIn = () => !!session?.refresh_token;
 
-async function authFetch(path, opts = {}, retry = true) {
-  await freshToken();
-  const headers = Object.assign({ apikey: SUPA_KEY, Authorization: 'Bearer ' + (session?.access_token || SUPA_KEY) }, opts.headers || {});
-  const res = await fetch(SUPA_URL + path, Object.assign({}, opts, { headers }));
-  if (res.status === 401 && retry && session) { session.expires_at = 0; return authFetch(path, opts, false); }
-  return res;
-}
-async function freshToken() {
-  if (!session?.refresh_token) return;
-  if (session.access_token && session.expires_at && Date.now() / 1000 < session.expires_at - 60) return;
-  let res;
-  try {
-    res = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=refresh_token`, {
-      method: 'POST', headers: { apikey: SUPA_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ refresh_token: session.refresh_token })
-    });
-  } catch { return; }   // no connection: keep the session and try again later
-  if (res.ok) { const j = await res.json(); saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at, user: j.user ? { id: j.user.id, email: j.user.email } : session.user }); }
-  else if (res.status === 400 && navigator.onLine) { saveSession(null); renderSync(); toast('Signed out. Please sign in again.', 5000); }
-}
-// ---------- sign in with a Microsoft work account ----------
-const PKCE_KEY = 'bf-pkce';
+const store = {
+  load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  save(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+function saveSession(s) { session = s; store.save('bf-session', s); if (s) needsSignIn = false; }
+
+// ---------- signing in with the work account ----------
 const appUrl = () => location.origin + location.pathname;
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 function randomString(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a).slice(0, n); }
-async function startMicrosoft() {
+const authUrl = p => `https://login.microsoftonline.com/${MS.tenant}/oauth2/v2.0/${p}`;
+
+async function startSignIn() {
+  if (!configured()) { toast('The app has not been linked to SharePoint yet.', 5000); return; }
+  if (!navigator.onLine) { toast('Signing in needs an internet connection.', 4000); return; }
   const verifier = randomString(64);
   try { sessionStorage.setItem(PKCE_KEY, verifier); localStorage.setItem(PKCE_KEY, verifier); } catch {}
-  const challenge = crypto.subtle ? b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))) : null;
-  const q = new URLSearchParams({ provider: 'azure', scopes: 'email offline_access', redirect_to: appUrl() });
-  if (challenge) { q.set('code_challenge', challenge); q.set('code_challenge_method', 's256'); }
-  location.href = `${SUPA_URL}/auth/v1/authorize?${q}`;
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const q = new URLSearchParams({
+    client_id: MS.client, response_type: 'code', redirect_uri: appUrl(), response_mode: 'query',
+    scope: SCOPES, code_challenge: challenge, code_challenge_method: 'S256',
+  });
+  location.href = `${authUrl('authorize')}?${q}`;
 }
-async function userFromToken(access_token) {
-  const res = await fetch(`${SUPA_URL}/auth/v1/user`, { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + access_token } });
-  if (!res.ok) return null;
-  const u = await res.json();
-  return { id: u.id, email: u.email || u.user_metadata?.email || '' };
-}
-async function finishSignInRedirect() {           // runs on the way back from Microsoft
-  const hash = new URLSearchParams(location.hash.replace(/^#/, '')), query = new URLSearchParams(location.search);
-  const err = hash.get('error_description') || query.get('error_description');
-  const clean = () => history.replaceState(null, '', appUrl());
-  const kind = hash.get('type') || query.get('type') || '';          // invite, recovery or a normal sign-in
-  if (err) { clean(); toast('Sign-in failed: ' + decodeURIComponent(err).replace(/\+/g, ' '), 6000); return false; }
-  try {
-    if (hash.get('access_token')) {
-      const at = hash.get('access_token');
-      saveSession({ access_token: at, refresh_token: hash.get('refresh_token'), expires_at: Math.floor(Date.now() / 1000) + Number(hash.get('expires_in') || 3600), user: await userFromToken(at) });
-      clean(); return kind || true;
-    }
-    const code = query.get('code');
-    if (code) {
-      const verifier = sessionStorage.getItem(PKCE_KEY) || localStorage.getItem(PKCE_KEY) || '';
-      const res = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=pkce`, {
-        method: 'POST', headers: { apikey: SUPA_KEY, 'content-type': 'application/json' },
-        body: JSON.stringify({ auth_code: code, code_verifier: verifier })
-      });
-      const j = await res.json().catch(() => ({}));
-      clean();
-      if (!res.ok) { toast('Sign-in failed: ' + (j.error_description || j.msg || res.status), 6000); return false; }
-      saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at, user: j.user ? { id: j.user.id, email: j.user.email } : await userFromToken(j.access_token) });
-      return kind || true;
-    }
-  } catch (e) { clean(); toast('Sign-in failed: ' + e.message, 6000); }
-  finally { try { sessionStorage.removeItem(PKCE_KEY); localStorage.removeItem(PKCE_KEY); } catch {} }
-  return false;
-}
-async function setPassword(pw) {
-  const res = await authFetch('/auth/v1/user', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.msg || j.error_description || j.message || 'Saving the password failed.');
-}
-function openSetPassword(first) {
-  $('pwTitle').textContent = first ? 'Choose a password' : 'Change password';
-  $('pwNote').textContent = first
-    ? 'Pick a password for this app, so you can sign in again later on any device.'
-    : 'Pick a new password for this app.';
-  $('p_new').value = ''; $('p_again').value = ''; $('pwError').hidden = true;
-  $('setpw').showModal(); setTimeout(() => $('p_new').focus(), 50);
-}
-async function signIn(email, password) {
-  const res = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=password`, {
-    method: 'POST', headers: { apikey: SUPA_KEY, 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password })
+async function tokenRequest(body) {
+  const res = await fetch(authUrl('token'), {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(Object.assign({ client_id: MS.client, scope: SCOPES }, body)),
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error_description || j.msg || j.message || 'Sign-in failed. Check e-mail and password.');
-  saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at, user: { id: j.user.id, email: j.user.email } });
+  if (!res.ok) { const e = new Error(j.error_description || j.error || `Sign-in failed (${res.status})`); e.code = j.error; throw e; }
+  return j;
 }
-
-// ---------- record <-> database row ----------
-const unitLabels = r => BRANDS.filter(b => (r.brands || []).includes(b.id)).map(b => b.label);
-function toRow(r) {
-  const row = {
-    report_id: r.id, device: r.tablet || '', visit_date: r.date || null, contact_name: r.name || '', company: r.company || '',
-    role: r.role || '', job_title: r.ocr?.jobTitle || '', email: r.email || '', phone: r.ocr?.phone || '', website: r.ocr?.website || '',
-    address: r.ocr?.address || '', business_units: unitLabels(r), description: r.description || '', burgaflex_contact: r.contact || '',
-    facility: r.facility || '', priority: r.priority || '', card_status: r.ocr?.status || 'none', card_path: r.cardPath || null,
-    saved_at: r.created || null
-  };
-  if (!r.owner) row.created_by_email = session?.user?.email || '';
-  return row;
+function keepTokens(j) {
+  saveSession({
+    access_token: j.access_token, refresh_token: j.refresh_token || session?.refresh_token,
+    expires_at: Math.floor(Date.now() / 1000) + Number(j.expires_in || 3600),
+    user: session?.user || null,
+  });
 }
-function fromRow(row, local) {
-  return {
-    id: row.report_id, created: row.saved_at || row.created_at, tablet: row.device || '', date: row.visit_date || '',
-    name: row.contact_name || '', company: row.company || '', role: row.role || '', email: row.email || '',
-    description: row.description || '', brands: BRANDS.filter(b => (row.business_units || []).includes(b.label)).map(b => b.id),
-    contact: row.burgaflex_contact || '', facility: row.facility || '', priority: row.priority || '',
-    photo: local?.photo || null, cardImage: local?.cardImage || null, cardPath: row.card_path || null,
-    ocr: { status: row.card_status || 'none', jobTitle: row.job_title || '', phone: row.phone || '', website: row.website || '', address: row.address || '' },
-    owner: row.created_by, ownerEmail: row.created_by_email || '',
-    sync: { state: 'synced', serverAt: row.updated_at }
-  };
-}
-
-// ---------- photos ----------
-const dataUrlToBlob = u => fetch(u).then(r => r.blob());
-async function uploadCard(r) {
-  const src = r.cardImage || r.photo; if (!src || r.cardPath) return;
-  const path = `${session.user.id}/${r.id}.jpg`;
-  const res = await authFetch(`/storage/v1/object/${BUCKET}/${path}`, { method: 'POST', headers: { 'x-upsert': 'true', 'content-type': 'image/jpeg' }, body: await dataUrlToBlob(src) });
-  if (!res.ok) throw new Error('Uploading the business card failed.');
-  r.cardPath = path;
-}
-async function ensurePhoto(r) { // fetch a photo belonging to someone else's report, on demand
-  if (r.photo || r.cardImage || !r.cardPath || !signedIn()) return r;
+async function finishSignInRedirect() {                        // runs on the way back from Microsoft
+  const q = new URLSearchParams(location.search);
+  const clean = () => history.replaceState(null, '', appUrl());
+  if (q.get('error')) { clean(); toast('Sign-in failed: ' + (q.get('error_description') || q.get('error')).replace(/\+/g, ' '), 6000); return false; }
+  const code = q.get('code'); if (!code) return false;
+  const verifier = sessionStorage.getItem(PKCE_KEY) || localStorage.getItem(PKCE_KEY) || '';
   try {
-    const res = await authFetch(`/storage/v1/object/${BUCKET}/${r.cardPath}`);
-    if (!res.ok) return r;
-    const blob = await res.blob();
-    r.cardImage = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
-    await dbPut(r);
+    keepTokens(await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: appUrl(), code_verifier: verifier }));
+    clean(); await loadProfile(); return true;
+  } catch (err) { clean(); toast('Sign-in failed: ' + err.message, 6000); return false; }
+  finally { try { sessionStorage.removeItem(PKCE_KEY); localStorage.removeItem(PKCE_KEY); } catch {} }
+}
+async function freshToken() {
+  if (!session?.refresh_token) return;
+  if (session.access_token && Date.now() / 1000 < session.expires_at - 120) return;
+  try { keepTokens(await tokenRequest({ grant_type: 'refresh_token', refresh_token: session.refresh_token })); }
+  catch (err) {
+    if (err.code === 'invalid_grant' && navigator.onLine) {    // Microsoft ended the session; reports stay on the device
+      needsSignIn = true; renderSync();
+      toast('Please sign in again to send your reports.', 6000);
+    }
+  }
+}
+async function loadProfile() {
+  try {
+    const res = await graph('/me?$select=displayName,mail,userPrincipalName');
+    if (!res.ok) return;
+    const u = await res.json();
+    saveSession(Object.assign({}, session, { user: { name: u.displayName || '', email: u.mail || u.userPrincipalName || '' } }));
   } catch {}
-  return r;
+}
+async function graph(path, opts = {}, retry = true) {
+  await freshToken();
+  if (!session?.access_token) throw new Error('Not signed in.');
+  const url = path.startsWith('http') ? path : GRAPH + path;
+  const res = await fetch(url, Object.assign({}, opts, {
+    headers: Object.assign({ Authorization: 'Bearer ' + session.access_token }, opts.headers || {}),
+  }));
+  if (res.status === 401 && retry) { session.expires_at = 0; return graph(path, opts, false); }
+  return res;
+}
+async function graphJson(path, opts) {
+  const res = await graph(path, opts);
+  if (!res.ok) {
+    const t = await res.text();
+    let msg = `${res.status}`;
+    try { msg = JSON.parse(t).error?.message || msg; } catch {}
+    if (res.status === 403) msg = 'No access to the SharePoint site. Ask IT to grant this app access to the site.';
+    if (res.status === 404) msg = 'The site or the list could not be found. Check the site address and the list name.';
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
 }
 
-// ---------- push & pull ----------
+// ---------- finding the site and the list once ----------
+async function resolveIds() {
+  ids = store.load(IDS_KEY, {});
+  if (ids.site && ids.list) return ids;
+  const u = new URL(MS.site);
+  const site = await graphJson(`/sites/${u.hostname}:${u.pathname.replace(/\/$/, '')}?$select=id`);
+  const lists = await graphJson(`/sites/${site.id}/lists?$select=id,name,displayName&$top=200`);
+  const want = MS.list.trim().toLowerCase();
+  const hit = lists.value.find(l => (l.displayName || '').trim().toLowerCase() === want)
+           || lists.value.find(l => (l.name || '').trim().toLowerCase() === want.replace(/\s+/g, ''));
+  if (!hit) throw new Error(`The list "${MS.list}" was not found on the site.`);
+  ids = { site: site.id, list: hit.id }; store.save(IDS_KEY, ids);
+  return ids;
+}
+
+// ---------- record <-> list item ----------
+const unitLabels = r => BRANDS.filter(b => (r.brands || []).includes(b.id)).map(b => b.label);
+const PRIO_BACK = { High: 'high', Medium: 'medium', Low: 'low' };
+const STATUS_BACK = { 'No card': 'none', 'Card not read yet': 'pending', 'Card read': 'done', 'Reading failed': 'error' };
+
+function toFields(r) {
+  return {
+    Title: r.name || '', ReportId: r.id, VisitDate: r.date || null, Company: r.company || '',
+    Role: r.role || '', JobTitle: r.ocr?.jobTitle || '', Email: r.email || '', Phone: r.ocr?.phone || '',
+    Website: r.ocr?.website || '', Address: r.ocr?.address || '', BusinessUnits: unitLabels(r).join(', '),
+    Description: r.description || '', BurgaflexContact: r.contact || '', Facility: r.facility || '',
+    Priority: PRIO[r.priority] || '', CardStatus: STATUS[r.ocr?.status || 'none'][0],
+    Device: r.tablet || '', SavedAt: r.created || null,
+  };
+}
+function fromItem(item, local) {
+  const f = item.fields || {};
+  const who = item.createdBy?.user || {};
+  return Object.assign({}, local, {
+    id: f.ReportId, name: f.Title || '', company: f.Company || '', role: f.Role || '',
+    date: (f.VisitDate || '').slice(0, 10), email: f.Email || '', description: f.Description || '',
+    brands: BRANDS.filter(b => (f.BusinessUnits || '').split(',').map(x => x.trim()).includes(b.label)).map(b => b.id),
+    contact: f.BurgaflexContact || '', facility: f.Facility || '', priority: PRIO_BACK[f.Priority] || '',
+    tablet: f.Device || '', created: f.SavedAt || item.createdDateTime,
+    ocr: Object.assign({}, local?.ocr, {
+      status: STATUS_BACK[f.CardStatus] || 'none', jobTitle: f.JobTitle || '',
+      phone: f.Phone || '', website: f.Website || '', address: f.Address || '',
+    }),
+    photo: local?.photo || null, cardImage: local?.cardImage || null,
+    itemId: item.id, owner: who.email || who.displayName || '', ownerEmail: who.email || who.displayName || '',
+    sync: { state: 'synced', serverAt: item.lastModifiedDateTime },
+  });
+}
+async function ensurePhoto(r) { return r; }   // photos stay on the device that took them, for now
+
+// ---------- sending and receiving ----------
 async function pushPending() {
   const pending = (await dbAll()).filter(r => r.sync?.state === 'pending');
   for (const r of pending) {
-    await uploadCard(r);
-    const res = await authFetch(`/rest/v1/${TABLE}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', Prefer: 'resolution=merge-duplicates,return=representation' },
-      body: JSON.stringify(toRow(r))
-    });
-    if (!res.ok) throw new Error(`Sending failed (${res.status}). ${(await res.text()).slice(0, 140)}`);
-    const [row] = await res.json();
+    const fields = toFields(r);
+    let item;
+    if (r.itemId) {
+      const res = await graph(`/sites/${ids.site}/lists/${ids.list}/items/${r.itemId}/fields`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(fields),
+      });
+      if (res.status === 404) { r.itemId = null; }                 // row was deleted by someone: make it again
+      else if (!res.ok) throw new Error(`Sending failed (${res.status}).`);
+      else item = { id: r.itemId };
+    }
+    if (!r.itemId) {
+      item = await graphJson(`/sites/${ids.site}/lists/${ids.list}/items`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields }),
+      });
+    }
     const fresh = await dbGet(r.id);
-    if (fresh && fresh.sync?.stamp !== r.sync?.stamp) continue;        // changed again while sending
-    fresh.owner = row.created_by; fresh.ownerEmail = row.created_by_email || fresh.ownerEmail || '';
-    fresh.cardPath = r.cardPath; fresh.sync = { state: 'synced', serverAt: row.updated_at };
+    if (!fresh || fresh.sync?.stamp !== r.sync?.stamp) continue;   // changed again while sending
+    fresh.itemId = item.id;
+    if (!fresh.ownerEmail && session?.user?.email) fresh.ownerEmail = session.user.email;
+    fresh.sync = { state: 'synced', serverAt: new Date().toISOString() };
     await dbPut(fresh);
   }
   return pending.length;
 }
-const lastPullKey = 'bf-lastpull';
 async function pullChanges() {
-  const since = localStorage.getItem(lastPullKey) || '1970-01-01T00:00:00Z';
-  let newest = since, got = 0, from = since;
-  for (let page = 0; page < 20; page++) {
-    const res = await authFetch(`/rest/v1/${TABLE}?select=*&updated_at=gt.${encodeURIComponent(from)}&order=updated_at.asc&limit=200`);
-    if (!res.ok) throw new Error(`Receiving failed (${res.status}).`);
-    const rows = await res.json();
-    for (const row of rows) {
-      const local = await dbGet(row.report_id);
-      if (local?.sync?.state === 'pending') continue;                  // our own unsent change wins
-      if (local && local.sync?.serverAt === row.updated_at) continue;
-      await dbPut(fromRow(row, local)); got++;
+  const since = store.load(LAST_KEY, '1970-01-01T00:00:00Z');
+  let url = `/sites/${ids.site}/lists/${ids.list}/items?$expand=fields&$orderby=lastModifiedDateTime desc&$top=100`;
+  let newest = since, got = 0, done = false;
+  for (let page = 0; page < 20 && url && !done; page++) {
+    let data;
+    try { data = await graphJson(url); }
+    catch (err) {                                                  // some lists refuse ordering: take everything once
+      if (page) throw err;
+      data = await graphJson(`/sites/${ids.site}/lists/${ids.list}/items?$expand=fields&$top=200`);
     }
-    if (rows.length) { newest = rows[rows.length - 1].updated_at; from = newest; }
-    if (rows.length < 200) break;
+    for (const item of data.value || []) {
+      const when = item.lastModifiedDateTime || '';
+      if (when > newest) newest = when;
+      if (when <= since) { done = true; continue; }
+      const rid = item.fields?.ReportId; if (!rid) continue;
+      const local = await dbGet(rid);
+      if (local?.sync?.state === 'pending') continue;              // our own unsent change wins
+      if (local && local.sync?.serverAt === when && local.itemId) continue;
+      await dbPut(fromItem(item, local)); got++;
+    }
+    url = data['@odata.nextLink'] || null;
   }
-  if (newest !== since) localStorage.setItem(lastPullKey, newest);
+  if (newest !== since) store.save(LAST_KEY, newest);
   return got;
 }
 async function syncNow(manual) {
-  if (syncing || !signedIn() || !navigator.onLine) return;
+  if (syncing || !signedIn() || needsSignIn || !navigator.onLine || !configured()) return;
   syncing = true; renderSync();
   try {
+    await resolveIds();
     await pushPending();
     const got = await pullChanges();
     if (manual) toast('Synchronised');
     if (got && !$('viewList').hidden) renderList();
     refreshCount();
-  } catch (err) { if (manual) toast(err.message, 5000); }
+  } catch (err) { if (manual) toast(err.message, 6000); }
   syncing = false; renderSync();
 }
 function markPending(r) { r.sync = { state: 'pending', stamp: Date.now() + Math.random() }; return r; }
+async function deleteRemote(id) {
+  const r = await dbGet(id);
+  if (!signedIn() || !r?.itemId) return;
+  try { await graph(`/sites/${ids.site}/lists/${ids.list}/items/${r.itemId}`, { method: 'DELETE' }); } catch {}
+}
 
 // ---------- interface ----------
 async function renderSync() {
   const pill = $('syncPill');
-  if (!signedIn()) { pill.textContent = 'Sign in'; pill.className = 'navbtn sync-off'; return; }
+  if (!configured()) { pill.hidden = true; return; }
+  pill.hidden = false;
+  if (!signedIn() || needsSignIn) {
+    pill.textContent = needsSignIn ? 'Sign in again' : 'Sign in';
+    pill.className = 'navbtn sync-off'; pill.title = ''; return;
+  }
   const pending = db ? (await dbAll()).filter(r => r.sync?.state === 'pending').length : 0;
   pill.className = 'navbtn ' + (syncing ? 'sync-busy' : pending ? 'sync-wait' : 'sync-ok');
   pill.textContent = syncing ? 'Syncing...' : pending ? `${pending} waiting` : 'Synced';
-  pill.title = session.user.email;
+  pill.title = session.user?.email || '';
 }
-$('syncPill').onclick = () => { signedIn() ? $('account').showModal() : openLogin(); };
-function openLogin() { $('loginError').hidden = true; $('login').showModal(); setTimeout(() => $('l_email').focus(), 50); }
+$('syncPill').onclick = () => {
+  if (!signedIn() || needsSignIn) { $('msName').textContent = ''; $('login').showModal(); }
+  else { $('a_who').textContent = session.user?.email || ''; $('account').showModal(); }
+};
 $('l_cancel').onclick = () => $('login').close();
-$('l_go').onclick = async () => {
-  const em = $('l_email').value.trim(), pw = $('l_pass').value;
-  if (!em || !pw) return;
-  $('l_go').disabled = true; $('loginError').hidden = true;
-  try {
-    await signIn(em, pw);
-    $('login').close(); $('l_pass').value = '';
-    await afterSignIn('Signed in. Sending reports...');
-  } catch (err) { $('loginError').textContent = err.message; $('loginError').hidden = false; }
-  $('l_go').disabled = false;
-};
-$('l_pass').addEventListener('keydown', e => { if (e.key === 'Enter') $('l_go').click(); });
-$('l_ms').onclick = () => { if (!navigator.onLine) { toast('Signing in with Microsoft needs an internet connection.', 4000); return; } startMicrosoft(); };
-$('p_cancel').onclick = () => { $('setpw').close(); askForSettings(); };
-$('p_save').onclick = async () => {
-  const a = $('p_new').value, b = $('p_again').value;
-  const fail = m => { $('pwError').textContent = m; $('pwError').hidden = false; };
-  if (a.length < 8) return fail('Use at least 8 characters.');
-  if (a !== b) return fail('The two passwords are not the same.');
-  $('p_save').disabled = true;
-  try { await setPassword(a); $('setpw').close(); toast('Password saved'); askForSettings(); }
-  catch (err) { fail(err.message); }
-  $('p_save').disabled = false;
-};
-$('p_again').addEventListener('keydown', e => { if (e.key === 'Enter') $('p_save').click(); });
-$('a_pw').onclick = () => { $('account').close(); openSetPassword(false); };
+$('l_go').onclick = () => { $('login').close(); startSignIn(); };
 $('a_close').onclick = () => $('account').close();
 $('a_sync').onclick = async () => { $('account').close(); await syncNow(true); };
 $('a_out').onclick = () => {
   if (!confirm('Sign out on this device? Reports that have not been sent yet stay on this device.')) return;
-  saveSession(null); localStorage.removeItem(lastPullKey); $('account').close(); renderSync(); renderList(); toast('Signed out');
+  saveSession(null); needsSignIn = false; store.save(LAST_KEY, null); store.save(IDS_KEY, null);
+  $('account').close(); renderSync(); renderList(); toast('Signed out');
 };
 document.querySelectorAll('#filterChips .chip').forEach(c => c.addEventListener('click', () => {
   listFilter = c.dataset.f;
@@ -1040,24 +1034,19 @@ document.querySelectorAll('#filterChips .chip').forEach(c => c.addEventListener(
 }));
 
 async function afterSignIn(msg) {
-  const fresh = (await dbAll()).filter(r => !r.sync);     // reports made before signing in
+  const fresh = (await dbAll()).filter(r => !r.sync);             // reports made before signing in
   for (const r of fresh) await dbPut(markPending(r));
   renderSync(); if (msg) toast(msg); await syncNow();
 }
-function askForSettings(tries = 0) {   // wait for sign-in or password dialogs to finish first
+function askForSettings(tries = 0) {                              // wait for the sign-in dialog to finish first
   if (getSettings().tablet || tries > 40) return;
   if (document.querySelector('dialog[open]')) return setTimeout(() => askForSettings(tries + 1), 1000);
   $('openSettings').click();
 }
 async function startSync() {
-  loadSession();
-  if (location.hash.includes('access_token') || location.search.includes('code=') || location.search.includes('error')) {
-    const done = await finishSignInRedirect();
-    if (done) {
-      renderSync();
-      if (done === 'invite' || done === 'recovery') { await afterSignIn('Welcome. Please choose a password.'); openSetPassword(true); }
-      else await afterSignIn('Signed in. Sending reports...');
-    }
+  session = store.load('bf-session', null);
+  if (location.search.includes('code=') || location.search.includes('error')) {
+    if (await finishSignInRedirect()) { renderSync(); await afterSignIn('Signed in. Sending reports...'); }
   }
   renderSync();
   if (pollTimer) clearInterval(pollTimer);
