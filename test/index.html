@@ -768,18 +768,27 @@ window.addEventListener('online', renderCard); window.addEventListener('offline'
 // ================= CENTRAL DATABASE (SharePoint via Microsoft Graph) =================
 // Fill these in once; none of them are secret.
 const MS = {
-  tenant: 'TENANT-ID',                                        // Directory (tenant) ID
-  client: 'CLIENT-ID',                                        // Application (client) ID
-  site:   'https://CONTOSO.sharepoint.com/sites/SITENAME',    // the team site
-  list:   'BFX Connect',                                      // the list on that site
+  tenant: '46a5a6db-40c3-44ef-a750-57a833d4d6a1',   // Directory (tenant) ID
+  client: '27643dcd-ffa0-4b72-9367-6cd7939bb277',   // Application (client) ID
+
+  // Access to two items only. Granted on the list and the library, not on the site.
+  siteId: 'burgaflexnl.sharepoint.com,f928a0b1-bc60-41ab-9b3f-b4fd456ab200,fa8d0e1d-8b50-478b-a690-b1ad42e835be',
+  listId: '0d8beb8f-2cd0-45c2-92ae-50d230d1ba9c',   // BFX Connect
+  cardsListId: 'c50a6696-f52d-46dd-a34a-03b105a657fe',   // Business Cards, used once photos are added
+
+  // Fallback: access to a whole site. Leave siteId/listId empty and fill these in instead.
+  site:   '',
+  list:   'BFX Connect',
 };
 const GRAPH = 'https://graph.microsoft.com/v1.0';
-const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/Sites.Selected';
+const listOnly = () => !!(MS.siteId && MS.listId);
+const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
+  + (listOnly() ? 'Lists.SelectedOperations.Selected' : 'Sites.Selected');
 const POLL_MS = 5 * 60 * 1000;                                // look for changes every 5 minutes
 const PKCE_KEY = 'bf-pkce', IDS_KEY = 'bf-ids', LAST_KEY = 'bf-lastpull';
 
 let session = null, ids = {}, syncing = false, needsSignIn = false, pollTimer = null, listFilter = 'all';
-const configured = () => !MS.tenant.startsWith('TENANT') && !MS.client.startsWith('CLIENT');
+const configured = () => !MS.tenant.startsWith('TENANT') && !MS.client.startsWith('CLIENT') && (listOnly() || !!MS.site);
 const signedIn = () => !!session?.refresh_token;
 
 const store = {
@@ -869,7 +878,7 @@ async function graphJson(path, opts) {
     const t = await res.text();
     let msg = `${res.status}`;
     try { msg = JSON.parse(t).error?.message || msg; } catch {}
-    if (res.status === 403) msg = 'No access to the SharePoint site. Ask IT to grant this app access to the site.';
+    if (res.status === 403) msg = 'No access to the SharePoint list. Ask IT to grant this app access to it.';
     if (res.status === 404) msg = 'The site or the list could not be found. Check the site address and the list name.';
     throw new Error(msg);
   }
@@ -878,6 +887,7 @@ async function graphJson(path, opts) {
 
 // ---------- finding the site and the list once ----------
 async function resolveIds() {
+  if (listOnly()) { ids = { site: MS.siteId, list: MS.listId }; return ids; }
   ids = store.load(IDS_KEY, {});
   if (ids.site && ids.list) return ids;
   const u = new URL(MS.site);
