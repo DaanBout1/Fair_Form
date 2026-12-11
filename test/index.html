@@ -807,12 +807,15 @@ async function authFetch(path, opts = {}, retry = true) {
 async function freshToken() {
   if (!session?.refresh_token) return;
   if (session.access_token && session.expires_at && Date.now() / 1000 < session.expires_at - 60) return;
-  const res = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=refresh_token`, {
-    method: 'POST', headers: { apikey: SUPA_KEY, 'content-type': 'application/json' },
-    body: JSON.stringify({ refresh_token: session.refresh_token })
-  });
+  let res;
+  try {
+    res = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST', headers: { apikey: SUPA_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ refresh_token: session.refresh_token })
+    });
+  } catch { return; }   // no connection: keep the session and try again later
   if (res.ok) { const j = await res.json(); saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at, user: j.user ? { id: j.user.id, email: j.user.email } : session.user }); }
-  else if (res.status === 400) { saveSession(null); renderSync(); } // refresh token no longer valid
+  else if (res.status === 400 && navigator.onLine) { saveSession(null); renderSync(); toast('Signed out. Please sign in again.', 5000); }
 }
 // ---------- sign in with a Microsoft work account ----------
 const PKCE_KEY = 'bf-pkce';
