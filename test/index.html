@@ -29,6 +29,7 @@
   .grouplogo{display:block;height:40px;width:auto}
   header .sep{width:1px;height:32px;background:var(--border)}
   header h1{margin:0;font-weight:700;font-size:19px;color:var(--grey);flex:1;white-space:nowrap}
+  #syncPill{white-space:nowrap}
   .sync-off{color:var(--red)!important;border:1px solid var(--red);border-radius:16px;padding:6px 12px!important;border-bottom-color:var(--red)!important}
   .sync-ok{color:#1E7B4F!important;border:1px solid #BFE3CE;border-radius:16px;padding:6px 12px!important;border-bottom-color:#BFE3CE!important;background:#F1F9F4}
   .sync-wait{color:#8F5000!important;border:1px solid #F0D6A8;border-radius:16px;padding:6px 12px!important;border-bottom-color:#F0D6A8!important;background:#FFF8EC}
@@ -38,6 +39,10 @@
   .chip[aria-pressed="true"]{background:var(--blue);border-color:var(--blue);color:#fff}
   .owner{font-size:13px;color:var(--muted);margin-top:3px}
   .st-local{background:#FFF8EC;color:#8F5000}
+  .btn-ms{width:100%;min-height:52px;font-size:16px;margin-top:16px;border-color:#8C8C8C}
+  .btn-ms svg{width:21px;height:21px;stroke:none}
+  .or{display:flex;align-items:center;gap:12px;margin:20px 0 4px;color:var(--muted);font-size:13px}
+  .or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
   .dlg-err{background:#FCE8E8;color:#B3141A;padding:10px 12px;margin-top:14px;font-size:14px}
   .dlg-note{color:var(--grey);font-size:14px;margin:0 0 4px}
   .navbtn{background:transparent;border:0;border-bottom:3px solid transparent;color:var(--ink);padding:10px 4px 7px;font-size:16px;margin-left:16px}
@@ -323,6 +328,8 @@
 <dialog id="login">
   <h2>Sign in</h2>
   <p class="dlg-note">Sign in to send reports to the central database and see everyone's reports. Without signing in, the app keeps working on this device only.</p>
+  <button class="btn btn-ms" id="l_ms"><svg viewBox="0 0 23 23" aria-hidden="true"><path fill="#f25022" d="M1 1h10v10H1z"/><path fill="#7fba00" d="M12 1h10v10H12z"/><path fill="#00a4ef" d="M1 12h10v10H1z"/><path fill="#ffb900" d="M12 12h10v10H12z"/></svg>Sign in with Microsoft</button>
+  <div class="or"><span>or sign in with a password</span></div>
   <label for="l_email">E-mail address</label>
   <input id="l_email" type="email" autocomplete="username" placeholder="name@company.com">
   <label for="l_pass">Password</label>
@@ -792,6 +799,53 @@ async function freshToken() {
   if (res.ok) { const j = await res.json(); saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at, user: j.user ? { id: j.user.id, email: j.user.email } : session.user }); }
   else if (res.status === 400) { saveSession(null); renderSync(); } // refresh token no longer valid
 }
+// ---------- sign in with a Microsoft work account ----------
+const PKCE_KEY = 'bf-pkce';
+const appUrl = () => location.origin + location.pathname;
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function randomString(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a).slice(0, n); }
+async function startMicrosoft() {
+  const verifier = randomString(64);
+  try { sessionStorage.setItem(PKCE_KEY, verifier); localStorage.setItem(PKCE_KEY, verifier); } catch {}
+  const challenge = crypto.subtle ? b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))) : null;
+  const q = new URLSearchParams({ provider: 'azure', scopes: 'email offline_access', redirect_to: appUrl() });
+  if (challenge) { q.set('code_challenge', challenge); q.set('code_challenge_method', 's256'); }
+  location.href = `${SUPA_URL}/auth/v1/authorize?${q}`;
+}
+async function userFromToken(access_token) {
+  const res = await fetch(`${SUPA_URL}/auth/v1/user`, { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + access_token } });
+  if (!res.ok) return null;
+  const u = await res.json();
+  return { id: u.id, email: u.email || u.user_metadata?.email || '' };
+}
+async function finishSignInRedirect() {           // runs on the way back from Microsoft
+  const hash = new URLSearchParams(location.hash.replace(/^#/, '')), query = new URLSearchParams(location.search);
+  const err = hash.get('error_description') || query.get('error_description');
+  const clean = () => history.replaceState(null, '', appUrl());
+  if (err) { clean(); toast('Microsoft sign-in failed: ' + decodeURIComponent(err), 6000); return false; }
+  try {
+    if (hash.get('access_token')) {
+      const at = hash.get('access_token');
+      saveSession({ access_token: at, refresh_token: hash.get('refresh_token'), expires_at: Math.floor(Date.now() / 1000) + Number(hash.get('expires_in') || 3600), user: await userFromToken(at) });
+      clean(); return true;
+    }
+    const code = query.get('code');
+    if (code) {
+      const verifier = sessionStorage.getItem(PKCE_KEY) || localStorage.getItem(PKCE_KEY) || '';
+      const res = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=pkce`, {
+        method: 'POST', headers: { apikey: SUPA_KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ auth_code: code, code_verifier: verifier })
+      });
+      const j = await res.json().catch(() => ({}));
+      clean();
+      if (!res.ok) { toast('Microsoft sign-in failed: ' + (j.error_description || j.msg || res.status), 6000); return false; }
+      saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at, user: j.user ? { id: j.user.id, email: j.user.email } : await userFromToken(j.access_token) });
+      return true;
+    }
+  } catch (e) { clean(); toast('Microsoft sign-in failed: ' + e.message, 6000); }
+  finally { try { sessionStorage.removeItem(PKCE_KEY); localStorage.removeItem(PKCE_KEY); } catch {} }
+  return false;
+}
 async function signIn(email, password) {
   const res = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=password`, {
     method: 'POST', headers: { apikey: SUPA_KEY, 'content-type': 'application/json' },
@@ -922,13 +976,12 @@ $('l_go').onclick = async () => {
   try {
     await signIn(em, pw);
     $('login').close(); $('l_pass').value = '';
-    const mine = (await dbAll()).filter(r => !r.sync);                 // reports made before signing in
-    for (const r of mine) await dbPut(markPending(r));
-    renderSync(); toast('Signed in. Sending reports...'); await syncNow();
+    await afterSignIn('Signed in. Sending reports...');
   } catch (err) { $('loginError').textContent = err.message; $('loginError').hidden = false; }
   $('l_go').disabled = false;
 };
 $('l_pass').addEventListener('keydown', e => { if (e.key === 'Enter') $('l_go').click(); });
+$('l_ms').onclick = () => { if (!navigator.onLine) { toast('Signing in with Microsoft needs an internet connection.', 4000); return; } startMicrosoft(); };
 $('a_close').onclick = () => $('account').close();
 $('a_sync').onclick = async () => { $('account').close(); await syncNow(true); };
 $('a_out').onclick = () => {
@@ -941,8 +994,17 @@ document.querySelectorAll('#filterChips .chip').forEach(c => c.addEventListener(
   renderList();
 }));
 
-function startSync() {
-  loadSession(); renderSync();
+async function afterSignIn(msg) {
+  const fresh = (await dbAll()).filter(r => !r.sync);     // reports made before signing in
+  for (const r of fresh) await dbPut(markPending(r));
+  renderSync(); if (msg) toast(msg); await syncNow();
+}
+async function startSync() {
+  loadSession();
+  if (location.hash.includes('access_token') || location.search.includes('code=') || location.search.includes('error')) {
+    if (await finishSignInRedirect()) { renderSync(); await afterSignIn('Signed in. Sending reports...'); }
+  }
+  renderSync();
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => { if (!document.hidden) syncNow(); }, POLL_MS);
   window.addEventListener('online', () => syncNow());
