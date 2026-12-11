@@ -341,11 +341,26 @@
   </div>
 </dialog>
 
+<dialog id="setpw">
+  <h2 id="pwTitle">Choose a password</h2>
+  <p class="dlg-note" id="pwNote">Pick a password for this app, so you can sign in again later on any device.</p>
+  <label for="p_new">New password</label>
+  <input id="p_new" type="password" autocomplete="new-password">
+  <label for="p_again">Repeat password</label>
+  <input id="p_again" type="password" autocomplete="new-password">
+  <div class="dlg-err" id="pwError" hidden></div>
+  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px">
+    <button class="btn" id="p_cancel">Later</button>
+    <button class="btn btn-primary" id="p_save">Save password</button>
+  </div>
+</dialog>
+
 <dialog id="account">
   <h2>Central database</h2>
   <p class="dlg-note">Reports are saved on this device first and sent automatically when there is a connection.</p>
   <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px">
     <button class="btn btn-danger" id="a_out">Sign out</button>
+    <button class="btn" id="a_pw">Change password</button>
     <button class="btn" id="a_close">Close</button>
     <button class="btn btn-primary" id="a_sync">Sync now</button>
   </div>
@@ -768,7 +783,7 @@ window.addEventListener('online', renderCard); window.addEventListener('offline'
   try { await openDB(); refreshCount(); if (navigator.storage?.persist) navigator.storage.persist(); }
   catch { $('warnbar').style.display = 'block'; }
   startSync();
-  if (!getSettings().tablet) setTimeout(() => $('openSettings').click(), 400);
+  askForSettings();
 })();
 // ================= CENTRAL DATABASE (Supabase) =================
 const SUPA_URL = 'https://vkaeypgglovgkyyjnvpu.supabase.co';
@@ -822,12 +837,13 @@ async function finishSignInRedirect() {           // runs on the way back from M
   const hash = new URLSearchParams(location.hash.replace(/^#/, '')), query = new URLSearchParams(location.search);
   const err = hash.get('error_description') || query.get('error_description');
   const clean = () => history.replaceState(null, '', appUrl());
-  if (err) { clean(); toast('Microsoft sign-in failed: ' + decodeURIComponent(err), 6000); return false; }
+  const kind = hash.get('type') || query.get('type') || '';          // invite, recovery or a normal sign-in
+  if (err) { clean(); toast('Sign-in failed: ' + decodeURIComponent(err).replace(/\+/g, ' '), 6000); return false; }
   try {
     if (hash.get('access_token')) {
       const at = hash.get('access_token');
       saveSession({ access_token: at, refresh_token: hash.get('refresh_token'), expires_at: Math.floor(Date.now() / 1000) + Number(hash.get('expires_in') || 3600), user: await userFromToken(at) });
-      clean(); return true;
+      clean(); return kind || true;
     }
     const code = query.get('code');
     if (code) {
@@ -838,13 +854,26 @@ async function finishSignInRedirect() {           // runs on the way back from M
       });
       const j = await res.json().catch(() => ({}));
       clean();
-      if (!res.ok) { toast('Microsoft sign-in failed: ' + (j.error_description || j.msg || res.status), 6000); return false; }
+      if (!res.ok) { toast('Sign-in failed: ' + (j.error_description || j.msg || res.status), 6000); return false; }
       saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at, user: j.user ? { id: j.user.id, email: j.user.email } : await userFromToken(j.access_token) });
-      return true;
+      return kind || true;
     }
-  } catch (e) { clean(); toast('Microsoft sign-in failed: ' + e.message, 6000); }
+  } catch (e) { clean(); toast('Sign-in failed: ' + e.message, 6000); }
   finally { try { sessionStorage.removeItem(PKCE_KEY); localStorage.removeItem(PKCE_KEY); } catch {} }
   return false;
+}
+async function setPassword(pw) {
+  const res = await authFetch('/auth/v1/user', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.msg || j.error_description || j.message || 'Saving the password failed.');
+}
+function openSetPassword(first) {
+  $('pwTitle').textContent = first ? 'Choose a password' : 'Change password';
+  $('pwNote').textContent = first
+    ? 'Pick a password for this app, so you can sign in again later on any device.'
+    : 'Pick a new password for this app.';
+  $('p_new').value = ''; $('p_again').value = ''; $('pwError').hidden = true;
+  $('setpw').showModal(); setTimeout(() => $('p_new').focus(), 50);
 }
 async function signIn(email, password) {
   const res = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=password`, {
@@ -982,6 +1011,19 @@ $('l_go').onclick = async () => {
 };
 $('l_pass').addEventListener('keydown', e => { if (e.key === 'Enter') $('l_go').click(); });
 $('l_ms').onclick = () => { if (!navigator.onLine) { toast('Signing in with Microsoft needs an internet connection.', 4000); return; } startMicrosoft(); };
+$('p_cancel').onclick = () => { $('setpw').close(); askForSettings(); };
+$('p_save').onclick = async () => {
+  const a = $('p_new').value, b = $('p_again').value;
+  const fail = m => { $('pwError').textContent = m; $('pwError').hidden = false; };
+  if (a.length < 8) return fail('Use at least 8 characters.');
+  if (a !== b) return fail('The two passwords are not the same.');
+  $('p_save').disabled = true;
+  try { await setPassword(a); $('setpw').close(); toast('Password saved'); askForSettings(); }
+  catch (err) { fail(err.message); }
+  $('p_save').disabled = false;
+};
+$('p_again').addEventListener('keydown', e => { if (e.key === 'Enter') $('p_save').click(); });
+$('a_pw').onclick = () => { $('account').close(); openSetPassword(false); };
 $('a_close').onclick = () => $('account').close();
 $('a_sync').onclick = async () => { $('account').close(); await syncNow(true); };
 $('a_out').onclick = () => {
@@ -999,10 +1041,20 @@ async function afterSignIn(msg) {
   for (const r of fresh) await dbPut(markPending(r));
   renderSync(); if (msg) toast(msg); await syncNow();
 }
+function askForSettings(tries = 0) {   // wait for sign-in or password dialogs to finish first
+  if (getSettings().tablet || tries > 40) return;
+  if (document.querySelector('dialog[open]')) return setTimeout(() => askForSettings(tries + 1), 1000);
+  $('openSettings').click();
+}
 async function startSync() {
   loadSession();
   if (location.hash.includes('access_token') || location.search.includes('code=') || location.search.includes('error')) {
-    if (await finishSignInRedirect()) { renderSync(); await afterSignIn('Signed in. Sending reports...'); }
+    const done = await finishSignInRedirect();
+    if (done) {
+      renderSync();
+      if (done === 'invite' || done === 'recovery') { await afterSignIn('Welcome. Please choose a password.'); openSetPassword(true); }
+      else await afterSignIn('Signed in. Sending reports...');
+    }
   }
   renderSync();
   if (pollTimer) clearInterval(pollTimer);
