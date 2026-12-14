@@ -700,6 +700,50 @@ async function entryText(e) {
   const blob = await new Response(new Blob([e.raw]).stream().pipeThrough(ds)).blob();
   return blob.text();
 }
+async function entryBytes(e) {
+  if (!e) return null;
+  if (e.method === 0) return e.raw;
+  if (!window.DecompressionStream) return null;
+  const ds = new DecompressionStream('deflate-raw');
+  const buf = await new Response(new Blob([e.raw]).stream().pipeThrough(ds)).arrayBuffer();
+  return new Uint8Array(buf);
+}
+// Cards pasted "in the cell" are not normal pictures. Excel keeps them in a chain of
+// references: the cell carries vm="n", which leads through the metadata to a rich value,
+// and that points at a file in xl/media. This walks that chain once per file.
+async function cardsInCells(z) {
+  if (!z['xl/metadata.xml'] || !z['xl/richData/richValueRel.xml']) return null;
+  const meta = await entryText(z['xl/metadata.xml']);
+  const types = [...meta.matchAll(/<metadataType [^>]*name="([^"]+)"/g)].map(m => m[1]);
+  const richType = types.indexOf('XLRICHVALUE') + 1;                 // rc t="..." counts from 1
+  const vBlock = (meta.match(/<valueMetadata[^>]*>([\s\S]*?)<\/valueMetadata>/) || [])[1] || '';
+  const vmeta = [...vBlock.matchAll(/<bk>([\s\S]*?)<\/bk>/g)].map(b => {
+    const rc = [...b[1].matchAll(/<rc t="(\d+)" v="(\d+)"/g)].find(m => !richType || Number(m[1]) === richType);
+    return rc ? Number(rc[2]) : -1;
+  });
+  const fBlock = (meta.match(/<futureMetadata[^>]*name="XLRICHVALUE"[^>]*>([\s\S]*?)<\/futureMetadata>/) || [])[1] || '';
+  const rvb = [...fBlock.matchAll(/rvb i="(\d+)"/g)].map(m => Number(m[1]));
+  const rvx = await entryText(z['xl/richData/rdrichvalue.xml']);
+  const rv = [...rvx.matchAll(/<rv[^>]*>([\s\S]*?)<\/rv>/g)].map(m => (m[1].match(/<v>(\d+)<\/v>/) || [])[1]);
+  const relx = await entryText(z['xl/richData/richValueRel.xml']);
+  const relIds = [...relx.matchAll(/<rel[^>]*r:id="([^"]+)"/g)].map(m => m[1]);
+  const relsx = await entryText(z['xl/richData/_rels/richValueRel.xml.rels']);
+  const targets = {};
+  for (const m of relsx.matchAll(/<Relationship[^>]*>/g)) {
+    const id = (m[0].match(/Id="([^"]+)"/) || [])[1], t = (m[0].match(/Target="([^"]+)"/) || [])[1];
+    if (id && t) targets[id] = 'xl/' + t.replace(/^(\.\.\/|\/)/, '');
+  }
+  if (!vmeta.length || !rv.length || !relIds.length) return null;
+  return async vm => {                                               // vm as written on the cell
+    const rc = vmeta[Number(vm) - 1]; if (rc === undefined || rc < 0) return null;
+    const i = rvb[rc]; if (i === undefined) return null;
+    const rel = rv[i]; if (rel === undefined) return null;
+    const path = targets[relIds[Number(rel)]]; if (!path || !z[path]) return null;
+    const bytes = await entryBytes(z[path]); if (!bytes) return null;
+    const kind = /\.png$/i.test(path) ? 'image/png' : /\.gif$/i.test(path) ? 'image/gif' : 'image/jpeg';
+    try { return await fileToJpeg(new Blob([bytes], { type: kind })); } catch { return null; }
+  };
+}
 const unxml = t => String(t)
   .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
   .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
@@ -721,6 +765,9 @@ async function readXlsx(file) {
     shared.push(unxml([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join('')));
   }
   const xml = await entryText(z[sheetName]), rows = [];
+  let card = null;
+  if (/vm="\d+"/.test(xml)) { try { card = await cardsInCells(z); } catch { card = null; } }
+  const pics = [];
   for (const rm of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
     const cells = [];
     for (const cm of rm[1].matchAll(/<c([^>]*)>([\s\S]*?)<\/c>|<c([^>]*)\/>/g)) {
@@ -741,8 +788,16 @@ async function readXlsx(file) {
       const i = ref ? colIndex(ref) : cells.length;
       while (cells.length < i) cells.push('');
       cells[i] = v;
+      const vm = (attrs.match(/vm="(\d+)"/) || [])[1];
+      if (vm && card) pics.push({ cells, vm });
     }
     rows.push(cells);
+  }
+  let done = 0;
+  for (const p of pics) {                                   // the slow part, so say how far it is
+    if (pics.length > 8) toast(`Reading business card ${++done} of ${pics.length}...`, 0);
+    const img = await card(p.vm);
+    if (img) p.cells.card = img;
   }
   return rows;
 }
@@ -816,6 +871,7 @@ function rowsToRecords(rows) {
     r.brands = BRANDS.filter(b => brandCols[b.id] !== undefined && /^(x|ja|yes|1|true)$/i.test(String(row[brandCols[b.id]] || '').trim())).map(b => b.id);
     if (!r.brands.length && map.business !== undefined) r.brands = [];
     r.ocr = { status: 'none', jobTitle: val(row, 'jobTitle'), phone: val(row, 'phone'), website: val(row, 'website'), address: val(row, 'address') };
+    if (row.card) { r.cardImage = row.card; r.ocr.status = 'done'; }   // the details are in the sheet already
     if (!r.name && !r.company && !r.email) continue;
     out.push(r);
   }
@@ -834,16 +890,27 @@ $('importExcel').onchange = async e => {
     if (!records.length) { toast('No rows with a name, company or e-mail address were found.', 6000); return; }
     if (!confirm(`Add ${records.length} report(s) from this file?`)) { toast(''); return; }
     const have = await dbAll();
-    const ids = new Set(have.map(r => r.id));
-    const keys = new Set(have.map(sameVisitor));
-    let added = 0, skipped = 0;
+    const byId = new Map(have.map(r => [r.id, r]));
+    const byVisitor = new Map(have.map(r => [sameVisitor(r), r]));
+    let added = 0, skipped = 0, cards = 0;
     for (const r of records) {
-      if (ids.has(r.id) || keys.has(sameVisitor(r))) { skipped++; continue; }   // already here
-      keys.add(sameVisitor(r));
+      const mine = byId.get(r.id) || byVisitor.get(sameVisitor(r));
+      if (mine) {                                            // already here: only the card can be new
+        if (r.cardImage && !cardSrc(mine)) {
+          mine.cardImage = r.cardImage; mine.cardPath = null; mine.cardUrl = '';
+          mine.cardLinkDone = false; mine.cardLinkFailed = false;
+          if (mine.ocr?.status !== 'done') mine.ocr = { ...(mine.ocr || {}), status: 'done' };
+          await dbPut(signedIn() ? markPending(mine) : mine); cards++;
+        } else skipped++;
+        continue;
+      }
+      byVisitor.set(sameVisitor(r), r);
       await dbPut(signedIn() ? markPending(r) : r); added++;
     }
     renderList(); refreshCount(); renderSync();
-    toast(`${added} report(s) added${skipped ? `, ${skipped} skipped because they are already in the list` : ''}.`, 5000);
+    toast([`${added} report(s) added`, cards ? `${cards} business card(s) added to reports already in the list` : '',
+      skipped ? `${skipped} skipped because they are already in the list` : '']
+      .filter(Boolean).join(', ') + '.', 7000);
     syncNow();
   } catch (err) { toast('Could not read this file: ' + err.message, 8000); }
 };
@@ -911,7 +978,7 @@ const MS = {
   site:   '',
   list:   'BFX Connect',
 };
-const APP_VERSION = '2026-12-14k · BFX Connect';
+const APP_VERSION = '2026-12-14m · BFX Connect';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const listOnly = () => !!(MS.siteId && MS.listId);
 const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
