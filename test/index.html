@@ -856,7 +856,7 @@ const MS = {
   site:   '',
   list:   'BFX Connect',
 };
-const APP_VERSION = '2026-12-14d · BFX Connect';
+const APP_VERSION = '2026-12-14e · BFX Connect';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const listOnly = () => !!(MS.siteId && MS.listId);
 const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
@@ -1004,6 +1004,7 @@ async function resolveFields() {
   const card = cols.find(c => norm(c.name) === 'cardphoto' || norm(c.displayName) === 'cardphoto'
                            || norm(c.displayName) === 'businesscard');
   if (card) { map.CardPhoto = card.name; map._cardIsLink = !!card.hyperlinkOrPicture; }
+  else map._noCardColumn = cols.map(c => c.displayName || c.name).join(', ');
   if (!map.Title) map.Title = 'Title';
   if (!map.ReportId) throw new Error('The list has no ReportId column. Add it, then tap Sync now.');
   fieldMap = map; store.save(FIELDS_KEY, map);
@@ -1034,16 +1035,25 @@ function toFields(r) {
 // SharePoint is fussy about hyperlink columns, so the link goes in its own call,
 // after the row exists. If it will not take any shape, the row still stands and
 // the photo is still in the library.
+let linkTrouble = '';
 async function writeCardLink(r, itemId) {
-  if (!fieldMap.CardPhoto || !r.cardUrl || r.cardLinkDone || r.cardLinkFailed) return;
+  if (r.cardLinkDone || r.cardLinkFailed) return;
+  if (!r.cardUrl) { if (r.photo || r.cardImage) linkTrouble = 'The card photo was not uploaded, so there is no link to store.'; return; }
+  if (!fieldMap.CardPhoto) {
+    linkTrouble = `No CardPhoto column found in the list. Columns seen: ${fieldMap._noCardColumn || '-'}`;
+    r.cardLinkFailed = true; return;
+  }
   const shapes = [{ Url: r.cardUrl, Description: 'Business card' }, { Url: r.cardUrl }, r.cardUrl];
+  let last = '';
   for (const value of shapes) {
     const res = await graph(`/sites/${ids.site}/lists/${ids.list}/items/${itemId}/fields`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ [fieldMap.CardPhoto]: value }),
     });
     if (res.ok) { r.cardLinkDone = true; return; }
+    last = `${res.status} ${(await res.text()).slice(0, 120)}`;
   }
+  linkTrouble = `SharePoint refused the card link: ${last}`;
   r.cardLinkFailed = true;   // do not keep retrying every five minutes
 }
 function cardLink(raw) {
@@ -1177,7 +1187,9 @@ async function syncNow(manual) {
   try {
     await resolveIds();
     await resolveFields();
+    linkTrouble = '';
     await pushPending();
+    if (linkTrouble) toast(linkTrouble, 9000);
     const got = await pullChanges();
     if (manual) toast('Synchronised');
     if (got && !$('viewList').hidden) renderList();
@@ -1239,6 +1251,7 @@ function askForSettings(tries = 0) {                              // wait for th
 async function startSync() {
   if (store.load('bf-ver', '') !== APP_VERSION) {          // a new version looks the columns up again
     store.save(FIELDS_KEY, null); store.save(IDS_KEY, null); store.save('bf-ver', APP_VERSION);
+    try { for (const r of await dbAll()) if (r.cardLinkFailed) { r.cardLinkFailed = false; await dbPut(markPending(r)); } } catch {}
   }
   session = store.load('bf-session', null);
   if (location.search.includes('code=') || location.search.includes('error')) {
