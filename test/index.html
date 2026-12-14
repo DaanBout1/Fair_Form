@@ -30,10 +30,10 @@
   header .sep{width:1px;height:32px;background:var(--border)}
   header h1{margin:0;font-weight:700;font-size:19px;color:var(--grey);flex:1;white-space:nowrap}
   #syncPill{white-space:nowrap}
-  .sync-off{color:var(--red)!important;border:1px solid var(--red);border-radius:16px;padding:6px 12px!important;border-bottom-color:var(--red)!important}
-  .sync-ok{color:#1E7B4F!important;border:1px solid #BFE3CE;border-radius:16px;padding:6px 12px!important;border-bottom-color:#BFE3CE!important;background:#F1F9F4}
-  .sync-wait{color:#8F5000!important;border:1px solid #F0D6A8;border-radius:16px;padding:6px 12px!important;border-bottom-color:#F0D6A8!important;background:#FFF8EC}
-  .sync-busy{color:var(--grey)!important;border:1px solid var(--border);border-radius:16px;padding:6px 12px!important;border-bottom-color:var(--border)!important}
+  .sync-off{color:var(--red)!important}
+  .sync-wait{color:#8F5000!important}
+  .sync-busy{color:var(--muted)!important}
+  .sync-ok{color:#1E7B4F!important}
   .chips{display:flex;gap:8px;margin-left:auto}
   .chip{border:1px solid var(--border);background:#fff;padding:9px 16px;font-size:15px;font-weight:700;color:var(--grey);border-radius:0}
   .chip[aria-pressed="true"]{background:var(--blue);border-color:var(--blue);color:#fff}
@@ -891,7 +891,7 @@ const MS = {
   site:   '',
   list:   'BFX Connect',
 };
-const APP_VERSION = '2026-12-14h · BFX Connect';
+const APP_VERSION = '2026-12-14i · BFX Connect';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const listOnly = () => !!(MS.siteId && MS.listId);
 const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
