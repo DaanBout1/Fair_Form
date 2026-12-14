@@ -647,7 +647,10 @@ async function renderList() {
   const pending = everything.filter(r => (r.photo || r.cardImage) && r.ocr?.status !== 'done').length;
   $('readAllBtn').textContent = pending ? `Read business cards (${pending})` : 'Read business cards';
   if (!all.length) { $('leads').innerHTML = '<div class="empty">No reports yet. Go to Form to record the first visit.</div>'; return; }
-  $('leads').innerHTML = all.map(r => {
+  const shown = all.slice(0, 300);
+  $('leads').innerHTML = (all.length > shown.length
+    ? `<div class="empty">Showing the ${shown.length} most recent of ${all.length} reports.</div>` : '')
+    + shown.map(r => {
     const [label, cls] = STATUS[r.ocr?.status || 'none'];
     const brands = BRANDS.filter(b => (r.brands || []).includes(b.id)).map(b => b.label).join(', ');
     const meta = [fmtDate(r.date), r.fair, r.role, r.email, brands, r.facility, r.contact, PRIO[r.priority]].filter(Boolean);
@@ -908,7 +911,7 @@ const MS = {
   site:   '',
   list:   'BFX Connect',
 };
-const APP_VERSION = '2026-12-14j · BFX Connect';
+const APP_VERSION = '2026-12-14k · BFX Connect';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const listOnly = () => !!(MS.siteId && MS.listId);
 const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
@@ -1207,16 +1210,20 @@ async function pushPending(retried) {
     if (!fresh || fresh.sync?.stamp !== r.sync?.stamp) continue;   // changed again while sending
     fresh.itemId = item.id; fresh.cardUrl = r.cardUrl || fresh.cardUrl || '';
     fresh.cardLinkDone = r.cardLinkDone; fresh.cardLinkFailed = r.cardLinkFailed;
+    if (fresh.photo && fresh.cardImage && fresh.cardUrl) fresh.photo = null;   // the original is in the library now
     if (!fresh.ownerEmail && session?.user?.email) fresh.ownerEmail = session.user.email;
     fresh.sync = { state: 'synced', serverAt: new Date().toISOString() };
     await dbPut(fresh);
   }
   return pending.length;
 }
+const FIRST_PULL_MAX = 400;        // a new device takes the most recent reports, not years of them
 async function pullChanges() {
-  const since = store.load(LAST_KEY, '1970-01-01T00:00:00Z');
-  let url = `/sites/${ids.site}/lists/${ids.list}/items?$expand=fields&$orderby=lastModifiedDateTime desc&$top=100`;
-  let newest = since, got = 0, done = false;
+  const since = store.load(LAST_KEY, null);
+  const first = !since;
+  const top = first ? 100 : 25;
+  let url = `/sites/${ids.site}/lists/${ids.list}/items?$expand=fields&$orderby=lastModifiedDateTime desc&$top=${top}`;
+  let newest = since || '1970-01-01T00:00:00Z', got = 0, done = false, seen = 0;
   for (let page = 0; page < 20 && url && !done; page++) {
     let data;
     try { data = await graphJson(url); }
@@ -1227,7 +1234,8 @@ async function pullChanges() {
     for (const item of data.value || []) {
       const when = item.lastModifiedDateTime || '';
       if (when > newest) newest = when;
-      if (when <= since) { done = true; continue; }
+      if (since && when <= since) { done = true; continue; }
+      if (++seen > FIRST_PULL_MAX) { done = true; continue; }
       const rid = item.fields?.[fieldMap.ReportId]; if (!rid) continue;
       const local = await dbGet(rid);
       if (local?.sync?.state === 'pending') continue;              // our own unsent change wins
