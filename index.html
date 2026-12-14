@@ -29,6 +29,23 @@
   .grouplogo{display:block;height:40px;width:auto}
   header .sep{width:1px;height:32px;background:var(--border)}
   header h1{margin:0;font-weight:700;font-size:19px;color:var(--grey);flex:1;white-space:nowrap}
+  #syncPill{white-space:nowrap}
+  .sync-off{color:var(--red)!important;border:1px solid var(--red);border-radius:16px;padding:6px 12px!important;border-bottom-color:var(--red)!important}
+  .sync-ok{color:#1E7B4F!important;border:1px solid #BFE3CE;border-radius:16px;padding:6px 12px!important;border-bottom-color:#BFE3CE!important;background:#F1F9F4}
+  .sync-wait{color:#8F5000!important;border:1px solid #F0D6A8;border-radius:16px;padding:6px 12px!important;border-bottom-color:#F0D6A8!important;background:#FFF8EC}
+  .sync-busy{color:var(--grey)!important;border:1px solid var(--border);border-radius:16px;padding:6px 12px!important;border-bottom-color:var(--border)!important}
+  .chips{display:flex;gap:8px;margin-left:auto}
+  .chip{border:1px solid var(--border);background:#fff;padding:9px 16px;font-size:15px;font-weight:700;color:var(--grey);border-radius:0}
+  .chip[aria-pressed="true"]{background:var(--blue);border-color:var(--blue);color:#fff}
+  .owner{font-size:13px;color:var(--muted);margin-top:3px}
+  .st-local{background:#FFF8EC;color:#8F5000}
+  #l_go svg{width:19px;height:19px;stroke:none}
+  .btn-ms{width:100%;min-height:52px;font-size:16px;margin-top:16px;border-color:#8C8C8C}
+  .btn-ms svg{width:21px;height:21px;stroke:none}
+  .or{display:flex;align-items:center;gap:12px;margin:20px 0 4px;color:var(--muted);font-size:13px}
+  .or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+  .dlg-err{background:#FCE8E8;color:#B3141A;padding:10px 12px;margin-top:14px;font-size:14px}
+  .dlg-note{color:var(--grey);font-size:14px;margin:0 0 4px}
   .navbtn{background:transparent;border:0;border-bottom:3px solid transparent;color:var(--ink);padding:10px 4px 7px;font-size:16px;margin-left:16px}
   .navbtn[aria-current="true"]{color:var(--blue);border-bottom-color:var(--blue)}
   .count{display:inline-block;min-width:22px;padding:0 6px;background:var(--red);color:#fff;font-size:12px;line-height:20px;text-align:center;margin-left:5px;border-radius:10px;font-weight:700}
@@ -180,6 +197,7 @@
   <button class="navbtn" id="tabForm" aria-current="true">Form</button>
   <button class="navbtn" id="tabList" aria-current="false">Overview <span class="count" id="count">0</span></button>
   <button class="navbtn" id="openSettings">Settings</button>
+  <button class="navbtn sync-off" id="syncPill" hidden>Sign in</button>
 </header>
 
 <!-- ============ FORM ============ -->
@@ -264,6 +282,10 @@
     <button class="btn" id="exportBackup">Download backup</button>
     <button class="btn" id="importBackupBtn">Import backup</button>
     <input type="file" id="importBackup" accept=".json,application/json" hidden>
+    <div class="chips" id="filterChips">
+      <button class="chip" data-f="all" aria-pressed="true">All reports</button>
+      <button class="chip" data-f="mine" aria-pressed="false">This device</button>
+    </div>
   </div>
   <div id="leads"></div>
 </main>
@@ -285,6 +307,7 @@
   <small>Only needed on the device you use to read the business cards after the exhibition. Leave empty on the exhibition tablets.</small>
   <label for="s_model">Model</label>
   <input id="s_model">
+  <p class="dlg-note" style="margin-top:18px">Version <strong id="appVersion"></strong> &middot; <a href="#" id="s_update">check for updates</a></p>
   <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px">
     <button class="btn" id="s_cancel">Cancel</button>
     <button class="btn btn-primary" id="s_save">Save settings</button>
@@ -303,6 +326,27 @@
     <span style="min-width:130px"></span>
   </div>
 </div>
+
+<dialog id="login">
+  <h2>Sign in</h2>
+  <p class="dlg-note">Sign in with your work account to send reports to SharePoint and see everyone's reports. Without signing in, the app keeps working on this device only.</p>
+  <p class="dlg-note" id="msName"></p>
+  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px">
+    <button class="btn" id="l_cancel">Cancel</button>
+    <button class="btn btn-primary" id="l_go"><svg viewBox="0 0 23 23" aria-hidden="true"><path fill="#f25022" d="M1 1h10v10H1z"/><path fill="#7fba00" d="M12 1h10v10H12z"/><path fill="#00a4ef" d="M1 12h10v10H1z"/><path fill="#ffb900" d="M12 12h10v10H12z"/></svg>Sign in with Microsoft</button>
+  </div>
+</dialog>
+
+<dialog id="account">
+  <h2>Central database</h2>
+  <p class="dlg-note">Reports are saved on this device first and sent to SharePoint automatically when there is a connection.</p>
+  <p class="dlg-note"><strong id="a_who"></strong></p>
+  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px">
+    <button class="btn btn-danger" id="a_out">Sign out</button>
+    <button class="btn" id="a_close">Close</button>
+    <button class="btn btn-primary" id="a_sync">Sync now</button>
+  </div>
+</dialog>
 
 <div class="toast" id="toast" role="status"></div>
 
@@ -472,8 +516,9 @@ function readForm() {
     brands: [...document.querySelectorAll('.brand[aria-pressed="true"]')].map(b => b.dataset.brand) });
   return current;
 }
+const cardSrc = r => r.photo || r.cardImage;
 function renderCard() {
-  const has = !!current.photo, st = current.ocr?.status;
+  const has = !!cardSrc(current), st = current.ocr?.status;
   $('cardIcon').hidden = has; $('cardThumb').hidden = !has; if (has) $('cardThumb').src = current.cardImage || current.photo;
   $('cardRemove').hidden = !has;
   $('takePhoto').querySelector('span').textContent = has ? 'Retake photo' : 'Take photo';
@@ -528,7 +573,7 @@ function grabFrame() {
 }
 $('camShoot').onclick = () => {
   if (!$('camVideo').videoWidth) return;
-  readForm(); current.photo = grabFrame(); current.cardImage = null; current.ocr = { status: 'pending' };
+  readForm(); current.photo = grabFrame(); current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.cardLinkDone = false; current.cardLinkFailed = false; current.ocr = { status: 'pending' };
   closeCamera(); renderCard();
 };
 $('camCancel').onclick = closeCamera;
@@ -537,11 +582,11 @@ window.addEventListener('resize', () => { if (!$('cam').hidden) layoutGuide(); }
 $('takePhoto').onclick = openCamera;
 async function onPhoto(e) {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { readForm(); current.photo = await fileToJpeg(f); current.cardImage = null; current.ocr = { status: 'pending' }; renderCard(); }
+  try { readForm(); current.photo = await fileToJpeg(f); current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.cardLinkDone = false; current.cardLinkFailed = false; current.ocr = { status: 'pending' }; renderCard(); }
   catch { toast('The photo could not be loaded. Please take the photo again.', 4000); }
 }
 $('camInput').onchange = onPhoto;
-$('cardRemove').onclick = () => { readForm(); current.photo = null; current.cardImage = null; current.ocr = { status: 'none' }; renderCard(); };
+$('cardRemove').onclick = () => { readForm(); current.photo = null; current.cardImage = null; current.cardPath = null; current.cardUrl = ''; current.cardLinkDone = false; current.cardLinkFailed = false; current.ocr = { status: 'none' }; renderCard(); };
 $('readNowBtn').onclick = async () => {
   readForm(); toast('Reading card...', 0); $('readNowBtn').disabled = true;
   try { await processCard(current); loadForm(current); toast('Card read. Please check the fields.'); }
@@ -551,10 +596,11 @@ $('readNowBtn').onclick = async () => {
 $('clearBtn').onclick = () => { if (confirm('Clear the form? Unsaved information will be lost.')) loadForm(blankRecord()); };
 $('saveBtn').onclick = async () => {
   const r = readForm();
-  if (!r.photo && !r.name && !r.company && !r.email) { toast('Add a business card, or fill in a name, company or e-mail address.', 4000); return; }
-  if (r.photo && r.ocr.status === 'none') r.ocr.status = 'pending';
+  if (!cardSrc(r) && !r.name && !r.company && !r.email) { toast('Add a business card, or fill in a name, company or e-mail address.', 4000); return; }
+  if (cardSrc(r) && r.ocr.status === 'none') r.ocr.status = 'pending';
   r.updated = new Date().toISOString(); if (!r.tablet) r.tablet = getSettings().tablet;
-  try { await dbPut(r); toast('Report submitted'); loadForm(blankRecord()); window.scrollTo(0, 0); refreshCount(); }
+  if (signedIn()) markPending(r);
+  try { await dbPut(r); toast('Report submitted'); loadForm(blankRecord()); window.scrollTo(0, 0); refreshCount(); renderSync(); syncNow(); }
   catch { toast('Saving failed. Check that the browser allows storage.', 5000); }
 };
 
@@ -593,11 +639,12 @@ async function cropPhoto(photo, box) {
   return c.toDataURL('image/jpeg', 0.88);
 }
 async function processCard(rec) {
-  const j = await readCard(rec.photo);
+  const src = cardSrc(rec);
+  const j = await readCard(src);
   applyOcr(rec, j);
   const b = j.card_box;
   if (b && b.width > 0.15 && b.height > 0.1 && b.width <= 1 && b.height <= 1) {
-    try { rec.cardImage = await cropPhoto(rec.photo, b); } catch {} // original photo stays stored either way
+    try { rec.cardImage = await cropPhoto(src, b); rec.cardPath = null; rec.cardUrl = ''; rec.cardLinkDone = false; rec.cardLinkFailed = false; } catch {} // original photo stays on this device either way
   }
 }
 function applyOcr(rec, j) { // only fills empty fields; typed information is never overwritten
@@ -608,16 +655,16 @@ function applyOcr(rec, j) { // only fills empty fields; typed information is nev
   rec.ocr = { status: 'done', phone: j.phone || '', jobTitle: j.job_title || '', website: j.website || '', address: j.address || '' };
 }
 $('readAllBtn').onclick = async () => {
-  const pending = (await dbAll()).filter(r => r.photo && r.ocr?.status !== 'done');
+  const pending = (await dbAll()).filter(r => cardSrc(r) && r.ocr?.status !== 'done');
   if (!pending.length) { toast('All business cards have already been read.'); return; }
   if (!getSettings().apiKey) { toast('Add an API key in Settings first.', 4000); return; }
   $('readAllBtn').disabled = true; let ok = 0, fail = 0;
   for (let i = 0; i < pending.length; i++) {
     toast(`Reading card ${i + 1} of ${pending.length}...`, 0);
     const r = pending[i];
-    try { await processCard(r); ok++; }
+    try { await ensurePhoto(r); await processCard(r); ok++; }
     catch (err) { r.ocr = { ...(r.ocr || {}), status: 'error' }; fail++; if (/API key|internet/.test(err.message)) { await dbPut(r); toast(err.message, 5000); break; } }
-    r.updated = new Date().toISOString(); await dbPut(r); renderList();
+    r.updated = new Date().toISOString(); if (signedIn()) markPending(r); await dbPut(r); renderList();
   }
   $('readAllBtn').disabled = false;
   toast(`${ok} card(s) read${fail ? `, ${fail} failed` : ''}.`, 4000); renderList();
@@ -627,35 +674,45 @@ $('readAllBtn').onclick = async () => {
 const STATUS = { pending: ['Card not read yet', 'st-pending'], done: ['Card read', 'st-done'], error: ['Reading failed', 'st-error'], none: ['No card', 'st-none'] };
 async function refreshCount() { if (db) $('count').textContent = (await dbAll()).length; }
 async function renderList() {
-  const all = (await dbAll()).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
-  $('count').textContent = all.length;
-  const pending = all.filter(r => r.photo && r.ocr?.status !== 'done').length;
+  const everything = (await dbAll()).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
+  const mine = r => !r.owner || r.owner === session?.user?.id;
+  const all = listFilter === 'mine' ? everything.filter(mine) : everything;
+  $('filterChips').hidden = !signedIn();
+  $('count').textContent = everything.length;
+  const pending = everything.filter(r => (r.photo || r.cardImage) && r.ocr?.status !== 'done').length;
   $('readAllBtn').textContent = pending ? `Read business cards (${pending})` : 'Read business cards';
-  if (!all.length) { $('leads').innerHTML = '<div class="empty">No reports saved yet. Go to Form to record the first visit.</div>'; return; }
+  if (!all.length) { $('leads').innerHTML = '<div class="empty">No reports yet. Go to Form to record the first visit.</div>'; return; }
   $('leads').innerHTML = all.map(r => {
     const [label, cls] = STATUS[r.ocr?.status || 'none'];
     const brands = BRANDS.filter(b => (r.brands || []).includes(b.id)).map(b => b.label).join(', ');
     const meta = [fmtDate(r.date), r.role, r.email, brands, r.facility, r.contact, PRIO[r.priority]].filter(Boolean);
+    const waiting = r.sync?.state === 'pending' ? '<span class="badge st-local">Not sent yet</span>' : '';
+    const who = signedIn() && r.ownerEmail && !mine(r) ? `<div class="owner">Recorded by ${esc(r.ownerEmail)}</div>` : '';
     return `<div class="lead p-${r.priority || 'none'}"><div>
-      <h3>${esc(r.name || '(name unknown)')}${r.company ? ' – ' + esc(r.company) : ''}<span class="badge ${cls}">${label}</span></h3>
-      <div class="meta">${meta.map(esc).join(' | ')}</div>
-      </div><div class="btns"><button class="btn" data-edit="${r.id}">Edit</button><button class="btn btn-danger" data-del="${r.id}">Delete</button></div></div>`;
+      <h3>${esc(r.name || '(name unknown)')}${r.company ? ' – ' + esc(r.company) : ''}<span class="badge ${cls}">${label}</span>${waiting}</h3>
+      <div class="meta">${meta.map(esc).join(' | ')}</div>${who}
+      </div><div class="btns"><button class="btn" data-edit="${r.id}">Edit</button>${mine(r) ? `<button class="btn btn-danger" data-del="${r.id}">Delete</button>` : ''}</div></div>`;
   }).join('');
 }
 $('leads').onclick = async e => {
   const ed = e.target.dataset.edit, del = e.target.dataset.del;
-  if (ed) { loadForm(await dbGet(ed)); show('form'); }
-  if (del && confirm('Delete this report permanently?')) { await dbDel(del); renderList(); toast('Report deleted'); }
+  if (ed) { await syncNow(); loadForm(await ensurePhoto(await dbGet(ed))); show('form'); }
+  if (del && confirm('Delete this report permanently?')) {
+    await deleteRemote(del);
+    await dbDel(del); renderList(); refreshCount(); renderSync(); toast('Report deleted');
+  }
 };
 $('exportXlsx').onclick = async () => {
+  if (signedIn()) { toast('Collecting the latest reports...', 0); await syncNow(); }
   const all = (await dbAll()).sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   if (!all.length) { toast('There are no reports to download yet.'); return; }
+  if (signedIn()) { toast('Collecting business cards...', 0); for (const r of all) await ensurePhoto(r); }
   const head = ['Date', 'Contact name', 'Company', 'Business card', 'Role in the company', 'Job title (from card)', 'E-mail', 'Phone', 'Website', 'Address', ...BRANDS.map(b => b.label),
-    'Description', 'Burgaflex Group contact', 'Assigned facility', 'Priority', 'Card status', 'Tablet', 'Saved at'];
-  const rows = all.map(r => [fmtDate(r.date), r.name, r.company, r.photo ? '' : 'No card', r.role, r.ocr?.jobTitle || '', r.email, r.ocr?.phone, r.ocr?.website, r.ocr?.address,
+    'Description', 'Burgaflex Group contact', 'Assigned facility', 'Priority', 'Card status', 'Tablet', 'Recorded by', 'Saved at'];
+  const rows = all.map(r => [fmtDate(r.date), r.name, r.company, (r.cardImage || r.photo) ? '' : 'No card', r.role, r.ocr?.jobTitle || '', r.email, r.ocr?.phone, r.ocr?.website, r.ocr?.address,
     ...BRANDS.map(b => (r.brands || []).includes(b.id) ? 'x' : ''), r.description, r.contact, r.facility, PRIO[r.priority] || '',
-    STATUS[r.ocr?.status || 'none'][0], r.tablet, new Date(r.created).toLocaleString('en-GB')]);
-  const widths = [12, 22, 24, 30, 21, 24, 28, 18, 22, 30, 11, 15, 11, 11, 12, 45, 22, 24, 10, 17, 10, 18];
+    STATUS[r.ocr?.status || 'none'][0], r.tablet, r.ownerEmail || '', new Date(r.created).toLocaleString('en-GB')]);
+  const widths = [12, 22, 24, 30, 21, 24, 28, 18, 22, 30, 11, 15, 11, 11, 12, 45, 22, 24, 10, 17, 10, 24, 18];
   toast('Preparing Excel...', 0);
   const images = [], rowHeights = {};
   for (let i = 0; i < all.length; i++) {
@@ -676,7 +733,8 @@ $('importBackup').onchange = async e => {
   try {
     const j = JSON.parse(await f.text()); if (!Array.isArray(j.records)) throw 0;
     const existing = new Set((await dbAll()).map(r => r.id)); let added = 0, updated = 0;
-    for (const r of j.records) { if (!r.id) continue; existing.has(r.id) ? updated++ : added++; await dbPut(r); }
+    for (const r of j.records) { if (!r.id) continue; existing.has(r.id) ? updated++ : added++; await dbPut(signedIn() ? markPending(r) : r); }
+    renderSync(); syncNow();
     renderList(); toast(`${added} report(s) added, ${updated} updated.`, 4000);
   } catch { toast('This file is not a valid backup of this form.', 4000); }
 };
@@ -690,7 +748,18 @@ function show(v) {
 $('tabForm').onclick = () => show('form');
 $('tabList').onclick = () => show('list');
 const lines = t => t.split('\n').map(x => x.trim()).filter(Boolean);
+$('s_update').onclick = async e => {
+  e.preventDefault();
+  toast('Looking for a newer version...', 0);
+  try {
+    const regs = await navigator.serviceWorker?.getRegistrations() || [];
+    await Promise.all(regs.map(r => r.unregister()));
+    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+  } catch {}
+  location.reload();
+};
 $('openSettings').onclick = () => {
+  $('appVersion').textContent = APP_VERSION;
   const s = getSettings(); $('s_tablet').value = s.tablet; $('s_staff').value = (s.staff || []).join('\n');
   $('s_fac').value = s.facilities.join('\n'); $('s_key').value = s.apiKey; $('s_model').value = s.model; $('settings').showModal();
 };
@@ -706,8 +775,420 @@ window.addEventListener('online', renderCard); window.addEventListener('offline'
   loadForm(blankRecord());
   try { await openDB(); refreshCount(); if (navigator.storage?.persist) navigator.storage.persist(); }
   catch { $('warnbar').style.display = 'block'; }
-  if (!getSettings().tablet) setTimeout(() => $('openSettings').click(), 400);
+  startSync();
+  askForSettings();
 })();
+// ================= CENTRAL DATABASE (SharePoint via Microsoft Graph) =================
+// Fill these in once; none of them are secret.
+const MS = {
+  tenant: '46a5a6db-40c3-44ef-a750-57a833d4d6a1',   // Directory (tenant) ID
+  client: '27643dcd-ffa0-4b72-9367-6cd7939bb277',   // Application (client) ID
+
+  // Access to two items only. Granted on the list and the library, not on the site.
+  siteId: 'burgaflexnl.sharepoint.com,f928a0b1-bc60-41ab-9b3f-b4fd456ab200,fa8d0e1d-8b50-478b-a690-b1ad42e835be',
+  listId: '0d8beb8f-2cd0-45c2-92ae-50d230d1ba9c',   // BFX Connect
+  cardsListId: 'c50a6696-f52d-46dd-a34a-03b105a657fe',   // Business Cards, used once photos are added
+
+  // Fallback: access to a whole site. Leave siteId/listId empty and fill these in instead.
+  site:   '',
+  list:   'BFX Connect',
+};
+const APP_VERSION = '2026-12-14 · BFX Connect';
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+const listOnly = () => !!(MS.siteId && MS.listId);
+const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
+  + (listOnly() ? 'Lists.SelectedOperations.Selected' : 'Sites.Selected');
+const POLL_MS = 5 * 60 * 1000;                                // look for changes every 5 minutes
+const PKCE_KEY = 'bf-pkce', IDS_KEY = 'bf-ids', LAST_KEY = 'bf-lastpull', FIELDS_KEY = 'bf-fields';
+
+let session = null, ids = {}, fieldMap = null, syncing = false, needsSignIn = false, pollTimer = null, listFilter = 'all';
+const configured = () => !MS.tenant.startsWith('TENANT') && !MS.client.startsWith('CLIENT') && (listOnly() || !!MS.site);
+const signedIn = () => !!session?.refresh_token;
+
+const store = {
+  load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  save(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+function saveSession(s) { session = s; store.save('bf-session', s); if (s) needsSignIn = false; }
+
+// ---------- signing in with the work account ----------
+const appUrl = () => location.origin + location.pathname;
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function randomString(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a).slice(0, n); }
+const authUrl = p => `https://login.microsoftonline.com/${MS.tenant}/oauth2/v2.0/${p}`;
+
+async function startSignIn() {
+  if (!configured()) { toast('The app has not been linked to SharePoint yet.', 5000); return; }
+  if (!navigator.onLine) { toast('Signing in needs an internet connection.', 4000); return; }
+  const verifier = randomString(64);
+  try { sessionStorage.setItem(PKCE_KEY, verifier); localStorage.setItem(PKCE_KEY, verifier); } catch {}
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const q = new URLSearchParams({
+    client_id: MS.client, response_type: 'code', redirect_uri: appUrl(), response_mode: 'query',
+    scope: SCOPES, code_challenge: challenge, code_challenge_method: 'S256',
+  });
+  location.href = `${authUrl('authorize')}?${q}`;
+}
+async function tokenRequest(body) {
+  const res = await fetch(authUrl('token'), {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(Object.assign({ client_id: MS.client, scope: SCOPES }, body)),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(j.error_description || j.error || `Sign-in failed (${res.status})`); e.code = j.error; throw e; }
+  return j;
+}
+function keepTokens(j) {
+  saveSession({
+    access_token: j.access_token, refresh_token: j.refresh_token || session?.refresh_token,
+    expires_at: Math.floor(Date.now() / 1000) + Number(j.expires_in || 3600),
+    user: session?.user || null,
+  });
+}
+async function finishSignInRedirect() {                        // runs on the way back from Microsoft
+  const q = new URLSearchParams(location.search);
+  const clean = () => history.replaceState(null, '', appUrl());
+  if (q.get('error')) {
+    clean();
+    const text = (q.get('error_description') || q.get('error')).replace(/\+/g, ' ');
+    toast(/AADSTS50011|redirect/i.test(text)
+      ? `This address is not registered for sign-in. Ask IT to add ${appUrl()} as a redirect URI, or use an address that is registered.`
+      : 'Sign-in failed: ' + text, 10000);
+    return false;
+  }
+  const code = q.get('code'); if (!code) return false;
+  const verifier = sessionStorage.getItem(PKCE_KEY) || localStorage.getItem(PKCE_KEY) || '';
+  try {
+    keepTokens(await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: appUrl(), code_verifier: verifier }));
+    clean(); await loadProfile(); return true;
+  } catch (err) { clean(); toast('Sign-in failed: ' + err.message, 6000); return false; }
+  finally { try { sessionStorage.removeItem(PKCE_KEY); localStorage.removeItem(PKCE_KEY); } catch {} }
+}
+async function freshToken() {
+  if (!session?.refresh_token) return;
+  if (session.access_token && Date.now() / 1000 < session.expires_at - 120) return;
+  try { keepTokens(await tokenRequest({ grant_type: 'refresh_token', refresh_token: session.refresh_token })); }
+  catch (err) {
+    if (err.code === 'invalid_grant' && navigator.onLine) {    // Microsoft ended the session; reports stay on the device
+      needsSignIn = true; renderSync();
+      toast('Please sign in again to send your reports.', 6000);
+    }
+  }
+}
+async function loadProfile() {
+  try {
+    const res = await graph('/me?$select=displayName,mail,userPrincipalName');
+    if (!res.ok) return;
+    const u = await res.json();
+    saveSession(Object.assign({}, session, { user: { name: u.displayName || '', email: u.mail || u.userPrincipalName || '' } }));
+  } catch {}
+}
+async function graph(path, opts = {}, retry = true) {
+  await freshToken();
+  if (!session?.access_token) throw new Error('Not signed in.');
+  const url = path.startsWith('http') ? path : GRAPH + path;
+  const res = await fetch(url, Object.assign({}, opts, {
+    headers: Object.assign({ Authorization: 'Bearer ' + session.access_token }, opts.headers || {}),
+  }));
+  if (res.status === 401 && retry) { session.expires_at = 0; return graph(path, opts, false); }
+  return res;
+}
+async function graphJson(path, opts) {
+  const res = await graph(path, opts);
+  if (!res.ok) {
+    const t = await res.text();
+    let msg = `${res.status}`;
+    try { msg = JSON.parse(t).error?.message || msg; } catch {}
+    if (res.status === 403) msg = 'No access to the SharePoint list. Ask IT to grant this app access to it.';
+    if (res.status === 404) msg = 'The site or the list could not be found. Check the site address and the list name.';
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+// ---------- finding the site and the list once ----------
+async function resolveIds() {
+  if (listOnly()) { ids = { site: MS.siteId, list: MS.listId }; return ids; }
+  ids = store.load(IDS_KEY, {});
+  if (ids.site && ids.list) return ids;
+  const u = new URL(MS.site);
+  const site = await graphJson(`/sites/${u.hostname}:${u.pathname.replace(/\/$/, '')}?$select=id`);
+  const lists = await graphJson(`/sites/${site.id}/lists?$select=id,name,displayName&$top=200`);
+  const want = MS.list.trim().toLowerCase();
+  const hit = lists.value.find(l => (l.displayName || '').trim().toLowerCase() === want)
+           || lists.value.find(l => (l.name || '').trim().toLowerCase() === want.replace(/\s+/g, ''));
+  if (!hit) throw new Error(`The list "${MS.list}" was not found on the site.`);
+  ids = { site: site.id, list: hit.id }; store.save(IDS_KEY, ids);
+  return ids;
+}
+
+// ---------- the list's own column names ----------
+// A list made from Excel often gets internal names like field_1, so never assume them.
+const FIELD_KEYS = ['Title', 'ReportId', 'VisitDate', 'Company', 'Role', 'JobTitle', 'Email', 'Phone',
+  'Website', 'Address', 'BusinessUnits', 'Description', 'BurgaflexContact', 'Facility', 'Priority',
+  'CardStatus', 'Device', 'SavedAt'];
+const norm = v => (v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+async function resolveFields() {
+  if (fieldMap) return fieldMap;
+  const cached = store.load(FIELDS_KEY, null);
+  if (cached) { fieldMap = cached; return fieldMap; }
+  const cols = (await graphJson(`/sites/${ids.site}/lists/${ids.list}/columns?$select=name,displayName,hyperlinkOrPicture`)).value || [];
+  const map = {}, missing = [];
+  for (const k of FIELD_KEYS) {
+    const hit = cols.find(c => norm(c.name) === norm(k)) || cols.find(c => norm(c.displayName) === norm(k));
+    if (hit) map[k] = hit.name; else missing.push(k);
+  }
+  const card = cols.find(c => norm(c.name) === 'cardphoto' || norm(c.displayName) === 'cardphoto'
+                           || norm(c.displayName) === 'businesscard');
+  if (card) { map.CardPhoto = card.name; map._cardIsLink = !!card.hyperlinkOrPicture; }
+  if (!map.Title) map.Title = 'Title';
+  if (!map.ReportId) throw new Error('The list has no ReportId column. Add it, then tap Sync now.');
+  fieldMap = map; store.save(FIELDS_KEY, map);
+  const gone = missing.filter(k => k !== 'CardPhoto');
+  if (gone.length) toast('Not found in the list, so these stay empty: ' + gone.join(', '), 8000);
+  return fieldMap;
+}
+
+// ---------- record <-> list item ----------
+const unitLabels = r => BRANDS.filter(b => (r.brands || []).includes(b.id)).map(b => b.label);
+const PRIO_BACK = { High: 'high', Medium: 'medium', Low: 'low' };
+const STATUS_BACK = { 'No card': 'none', 'Card not read yet': 'pending', 'Card read': 'done', 'Reading failed': 'error' };
+
+function toFields(r) {
+  const values = {
+    Title: r.name || '', ReportId: r.id, VisitDate: r.date || null, Company: r.company || '',
+    Role: r.role || '', JobTitle: r.ocr?.jobTitle || '', Email: r.email || '', Phone: r.ocr?.phone || '',
+    Website: r.ocr?.website || '', Address: r.ocr?.address || '', BusinessUnits: unitLabels(r).join(', '),
+    Description: r.description || '', BurgaflexContact: r.contact || '', Facility: r.facility || '',
+    Priority: PRIO[r.priority] || '', CardStatus: STATUS[r.ocr?.status || 'none'][0],
+    Device: r.tablet || '', SavedAt: r.created || null,
+  };
+  const out = {};
+  for (const k of FIELD_KEYS) if (fieldMap[k] !== undefined) out[fieldMap[k]] = values[k];
+  return out;
+}
+
+// SharePoint is fussy about hyperlink columns, so the link goes in its own call,
+// after the row exists. If it will not take any shape, the row still stands and
+// the photo is still in the library.
+async function writeCardLink(r, itemId) {
+  if (!fieldMap.CardPhoto || !r.cardUrl || r.cardLinkDone || r.cardLinkFailed) return;
+  const shapes = [{ Url: r.cardUrl, Description: 'Business card' }, { Url: r.cardUrl }, r.cardUrl];
+  for (const value of shapes) {
+    const res = await graph(`/sites/${ids.site}/lists/${ids.list}/items/${itemId}/fields`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ [fieldMap.CardPhoto]: value }),
+    });
+    if (res.ok) { r.cardLinkDone = true; return; }
+  }
+  r.cardLinkFailed = true;   // do not keep retrying every five minutes
+}
+function cardLink(raw) {
+  const v = fieldMap.CardPhoto ? raw[fieldMap.CardPhoto] : null;
+  return typeof v === 'string' ? v : (v?.Url || '');
+}
+function fromItem(item, local) {
+  const raw = item.fields || {};
+  const f = {};
+  for (const k of FIELD_KEYS) f[k] = fieldMap[k] !== undefined ? raw[fieldMap[k]] : undefined;
+  const who = item.createdBy?.user || {};
+  return Object.assign({}, local, {
+    id: f.ReportId, name: f.Title || '', company: f.Company || '', role: f.Role || '',
+    date: (f.VisitDate || '').slice(0, 10), email: f.Email || '', description: f.Description || '',
+    brands: BRANDS.filter(b => (f.BusinessUnits || '').split(',').map(x => x.trim()).includes(b.label)).map(b => b.id),
+    contact: f.BurgaflexContact || '', facility: f.Facility || '', priority: PRIO_BACK[f.Priority] || '',
+    tablet: f.Device || '', created: f.SavedAt || item.createdDateTime,
+    ocr: Object.assign({}, local?.ocr, {
+      status: STATUS_BACK[f.CardStatus] || 'none', jobTitle: f.JobTitle || '',
+      phone: f.Phone || '', website: f.Website || '', address: f.Address || '',
+    }),
+    photo: local?.photo || null, cardImage: local?.cardImage || null,
+    itemId: item.id, cardUrl: cardLink(raw) || local?.cardUrl || '',
+    owner: who.email || who.displayName || '', ownerEmail: who.email || who.displayName || '',
+    sync: { state: 'synced', serverAt: item.lastModifiedDateTime },
+  });
+}
+const cardFile = r => `${r.id}.jpg`;
+const cardPath = () => `/sites/${ids.site}/lists/${MS.cardsListId}/drive/root:`;
+const dataUrlToBlob = u => fetch(u).then(x => x.blob());
+
+async function uploadCard(r) {
+  const src = r.cardImage || r.photo;
+  if (!src || !MS.cardsListId || r.cardUrl) return;
+  const res = await graph(`${cardPath()}/${encodeURIComponent(cardFile(r))}:/content`, {
+    method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: await dataUrlToBlob(src),
+  });
+  if (!res.ok) {
+    if (res.status === 403) throw new Error('No access to the Business Cards library. Ask IT to grant this app access to it as well.');
+    throw new Error(`Uploading the business card failed (${res.status}).`);
+  }
+  const item = await res.json();
+  r.cardUrl = item.webUrl || '';
+}
+async function ensurePhoto(r) {            // fetch a card belonging to someone else's report, on demand
+  const hasCard = !!r.cardUrl || (r.ocr?.status && r.ocr.status !== 'none');
+  if (r.photo || r.cardImage || !hasCard || !signedIn() || !MS.cardsListId) return r;
+  try {
+    const res = await graph(`${cardPath()}/${encodeURIComponent(cardFile(r))}:/content`);
+    if (!res.ok) return r;
+    const blob = await res.blob();
+    r.cardImage = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
+    await dbPut(r);
+  } catch {}
+  return r;
+}
+
+// ---------- sending and receiving ----------
+async function forgetFields() { fieldMap = null; store.save(FIELDS_KEY, null); await resolveFields(); }
+async function pushPending(retried) {
+  const pending = (await dbAll()).filter(r => r.sync?.state === 'pending');
+  for (const r of pending) {
+    await uploadCard(r);
+    const fields = toFields(r);
+    let item;
+    if (r.itemId) {
+      const res = await graph(`/sites/${ids.site}/lists/${ids.list}/items/${r.itemId}/fields`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(fields),
+      });
+      if (res.status === 404) { r.itemId = null; }                 // row was deleted by someone: make it again
+      else if (!res.ok) {
+        const t = await res.text();
+        if (/not recognized/i.test(t) && !retried) { await forgetFields(); return pushPending(true); }
+        throw new Error(`Sending failed (${res.status}).`);
+      }
+      else item = { id: r.itemId };
+    }
+    if (!r.itemId) {
+      const res = await graph(`/sites/${ids.site}/lists/${ids.list}/items`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields }),
+      });
+      if (!res.ok) {
+        const t = await res.text();
+        if (/not recognized/i.test(t) && !retried) { await forgetFields(); return pushPending(true); }
+        let msg = `${res.status}`;
+        try { msg = JSON.parse(t).error?.message || msg; } catch {}
+        throw new Error(`Sending failed: ${msg}`);
+      }
+      item = await res.json();
+    }
+    try { await writeCardLink(r, item.id); } catch {}
+    const fresh = await dbGet(r.id);
+    if (!fresh || fresh.sync?.stamp !== r.sync?.stamp) continue;   // changed again while sending
+    fresh.itemId = item.id; fresh.cardUrl = r.cardUrl || fresh.cardUrl || '';
+    fresh.cardLinkDone = r.cardLinkDone; fresh.cardLinkFailed = r.cardLinkFailed;
+    if (!fresh.ownerEmail && session?.user?.email) fresh.ownerEmail = session.user.email;
+    fresh.sync = { state: 'synced', serverAt: new Date().toISOString() };
+    await dbPut(fresh);
+  }
+  return pending.length;
+}
+async function pullChanges() {
+  const since = store.load(LAST_KEY, '1970-01-01T00:00:00Z');
+  let url = `/sites/${ids.site}/lists/${ids.list}/items?$expand=fields&$orderby=lastModifiedDateTime desc&$top=100`;
+  let newest = since, got = 0, done = false;
+  for (let page = 0; page < 20 && url && !done; page++) {
+    let data;
+    try { data = await graphJson(url); }
+    catch (err) {                                                  // some lists refuse ordering: take everything once
+      if (page) throw err;
+      data = await graphJson(`/sites/${ids.site}/lists/${ids.list}/items?$expand=fields&$top=200`);
+    }
+    for (const item of data.value || []) {
+      const when = item.lastModifiedDateTime || '';
+      if (when > newest) newest = when;
+      if (when <= since) { done = true; continue; }
+      const rid = item.fields?.[fieldMap.ReportId]; if (!rid) continue;
+      const local = await dbGet(rid);
+      if (local?.sync?.state === 'pending') continue;              // our own unsent change wins
+      if (local && local.sync?.serverAt === when && local.itemId) continue;
+      await dbPut(fromItem(item, local)); got++;
+    }
+    url = data['@odata.nextLink'] || null;
+  }
+  if (newest !== since) store.save(LAST_KEY, newest);
+  return got;
+}
+async function syncNow(manual) {
+  if (syncing || !signedIn() || needsSignIn || !navigator.onLine || !configured()) return;
+  syncing = true; renderSync();
+  try {
+    await resolveIds();
+    await resolveFields();
+    await pushPending();
+    const got = await pullChanges();
+    if (manual) toast('Synchronised');
+    if (got && !$('viewList').hidden) renderList();
+    refreshCount();
+  } catch (err) { if (manual) toast(err.message, 6000); }
+  syncing = false; renderSync();
+}
+function markPending(r) { r.sync = { state: 'pending', stamp: Date.now() + Math.random() }; return r; }
+async function deleteRemote(id) {
+  const r = await dbGet(id);
+  if (!signedIn() || !r?.itemId) return;
+  try { await graph(`/sites/${ids.site}/lists/${ids.list}/items/${r.itemId}`, { method: 'DELETE' }); } catch {}
+}
+
+// ---------- interface ----------
+async function renderSync() {
+  const pill = $('syncPill');
+  if (!configured()) { pill.hidden = true; return; }
+  pill.hidden = false;
+  if (!signedIn() || needsSignIn) {
+    pill.textContent = needsSignIn ? 'Sign in again' : 'Sign in';
+    pill.className = 'navbtn sync-off'; pill.title = ''; return;
+  }
+  const pending = db ? (await dbAll()).filter(r => r.sync?.state === 'pending').length : 0;
+  pill.className = 'navbtn ' + (syncing ? 'sync-busy' : pending ? 'sync-wait' : 'sync-ok');
+  pill.textContent = syncing ? 'Syncing...' : pending ? `${pending} waiting` : 'Synced';
+  pill.title = session.user?.email || '';
+}
+$('syncPill').onclick = () => {
+  if (!signedIn() || needsSignIn) { $('msName').textContent = ''; $('login').showModal(); }
+  else { $('a_who').textContent = session.user?.email || ''; $('account').showModal(); }
+};
+$('l_cancel').onclick = () => $('login').close();
+$('l_go').onclick = () => { $('login').close(); startSignIn(); };
+$('a_close').onclick = () => $('account').close();
+$('a_sync').onclick = async () => { $('account').close(); await syncNow(true); };
+$('a_out').onclick = () => {
+  if (!confirm('Sign out on this device? Reports that have not been sent yet stay on this device.')) return;
+  saveSession(null); needsSignIn = false; fieldMap = null;
+  store.save(LAST_KEY, null); store.save(IDS_KEY, null); store.save(FIELDS_KEY, null);
+  $('account').close(); renderSync(); renderList(); toast('Signed out');
+};
+document.querySelectorAll('#filterChips .chip').forEach(c => c.addEventListener('click', () => {
+  listFilter = c.dataset.f;
+  document.querySelectorAll('#filterChips .chip').forEach(x => x.setAttribute('aria-pressed', x === c));
+  renderList();
+}));
+
+async function afterSignIn(msg) {
+  const fresh = (await dbAll()).filter(r => !r.sync);             // reports made before signing in
+  for (const r of fresh) await dbPut(markPending(r));
+  renderSync(); if (msg) toast(msg); await syncNow();
+}
+function askForSettings(tries = 0) {                              // wait for the sign-in dialog to finish first
+  if (getSettings().tablet || tries > 40) return;
+  if (document.querySelector('dialog[open]')) return setTimeout(() => askForSettings(tries + 1), 1000);
+  $('openSettings').click();
+}
+async function startSync() {
+  if (store.load('bf-ver', '') !== APP_VERSION) {          // a new version looks the columns up again
+    store.save(FIELDS_KEY, null); store.save(IDS_KEY, null); store.save('bf-ver', APP_VERSION);
+  }
+  session = store.load('bf-session', null);
+  if (location.search.includes('code=') || location.search.includes('error')) {
+    if (await finishSignInRedirect()) { renderSync(); await afterSignIn('Signed in. Sending reports...'); }
+  }
+  renderSync();
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(() => { if (!document.hidden) syncNow(); }, POLL_MS);
+  window.addEventListener('online', () => syncNow());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+  syncNow();
+}
+
 // ---------- offline app (service worker) ----------
 if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') {
   navigator.serviceWorker?.register('sw.js').catch(() => {});
