@@ -278,10 +278,8 @@
 <main id="viewList" hidden>
   <div class="tools">
     <button class="btn btn-primary" id="readAllBtn">Read business cards</button>
-    <button class="btn btn-primary" id="exportXlsx">Download Excel</button>
-    <button class="btn" id="exportBackup">Download backup</button>
-    <button class="btn" id="importBackupBtn">Import backup</button>
-    <input type="file" id="importBackup" accept=".json,application/json" hidden>
+    <button class="btn" id="importExcelBtn">Import Excel</button>
+    <input type="file" id="importExcel" accept=".xlsx,.csv" hidden>
     <div class="chips" id="filterChips">
       <button class="chip" data-f="all" aria-pressed="true">All reports</button>
       <button class="chip" data-f="mine" aria-pressed="false">This device</button>
@@ -304,6 +302,7 @@
   <small>These appear in the "Assigned facility" list.</small>
   <label for="s_key">Anthropic API key</label>
   <input id="s_key" type="password" placeholder="sk-ant-...">
+  <small id="keyState"></small>
   <small>Only needed on the device you use to read the business cards after the exhibition. Leave empty on the exhibition tablets.</small>
   <label for="s_model">Model</label>
   <input id="s_model">
@@ -351,78 +350,11 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script>
-// XLSX-START  (Excel-bestand maken zonder internet of bibliotheken)
-// ------------------------------------------------------------------
-const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(bytes) { let c = 0xFFFFFFFF; for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
-function makeZip(files) {
-  const enc = new TextEncoder(); const parts = []; const central = []; let offset = 0;
-  for (const f of files) {
-    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
-    const lh = new DataView(new ArrayBuffer(30));
-    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
-    lh.setUint16(10, 0, true); lh.setUint16(12, 0x5A21, true); lh.setUint32(14, crc, true); lh.setUint32(18, size, true);
-    lh.setUint32(22, size, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
-    parts.push(new Uint8Array(lh.buffer), name, f.data);
-    const ch = new DataView(new ArrayBuffer(46));
-    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
-    ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x5A21, true); ch.setUint32(16, crc, true);
-    ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, name.length, true);
-    ch.setUint16(30, 0, true); ch.setUint16(32, 0, true); ch.setUint16(34, 0, true); ch.setUint16(36, 0, true);
-    ch.setUint32(38, 0, true); ch.setUint32(42, offset, true);
-    central.push(new Uint8Array(ch.buffer), name);
-    offset += 30 + name.length + size;
-  }
-  const cdSize = central.reduce((s, p) => s + p.length, 0);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
-  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
-  const all = [...parts, ...central, new Uint8Array(end.buffer)];
-  const out = new Uint8Array(all.reduce((s, p) => s + p.length, 0)); let pos = 0;
-  for (const p of all) { out.set(p, pos); pos += p.length; }
-  return out;
-}
-function xmlEsc(v) {
-  return String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-function colName(i) { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
-function buildXlsx(rows, widths, opts = {}) {
-  // opts.images: [{ row, col, bytes (Uint8Array jpeg), w, h }] (row/col 0-based, row 0 = header)
-  // opts.rowHeights: { rowIndex: heightInPoints }
-  const enc = new TextEncoder(), images = opts.images || [], heights = opts.rowHeights || {};
-  const cols = '<cols>' + (widths || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols>';
-  const data = rows.map((r, ri) => `<row r="${ri + 1}"${heights[ri] ? ` ht="${heights[ri]}" customHeight="1"` : ''}>` + r.map((v, ci) =>
-    `<c r="${colName(ci)}${ri + 1}" t="inlineStr" s="${ri === 0 ? 1 : 2}"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`).join('') + '</row>').join('');
-  const hasImg = images.length > 0;
-  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${widths ? cols : ''}<sheetData>${data}</sheetData><autoFilter ref="A1:${colName(rows[0].length - 1)}${rows.length}"/>${hasImg ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
-  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs></styleSheet>`;
-  const EMU = 9525;
-  const drawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-    images.map((im, i) => `<xdr:oneCellAnchor><xdr:from><xdr:col>${im.col}</xdr:col><xdr:colOff>${4 * EMU}</xdr:colOff><xdr:row>${im.row}</xdr:row><xdr:rowOff>${4 * EMU}</xdr:rowOff></xdr:from><xdr:ext cx="${Math.round(im.w * EMU)}" cy="${Math.round(im.h * EMU)}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="Business card ${i + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${i + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(im.w * EMU)}" cy="${Math.round(im.h * EMU)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`).join('') + '</xdr:wsDr>';
-  const files = [
-    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${hasImg ? '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' : ''}</Types>`],
-    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Visitors" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Visitors!$A$1:$${colName(rows[0].length - 1)}$${rows.length}</definedName></definedNames></workbook>`],
-    ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
-    ['xl/styles.xml', styles],
-    ['xl/worksheets/sheet1.xml', sheet],
-  ];
-  const out = files.map(([name, str]) => ({ name, data: enc.encode(str) }));
-  if (hasImg) {
-    out.push({ name: 'xl/worksheets/_rels/sheet1.xml.rels', data: enc.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>`) });
-    out.push({ name: 'xl/drawings/drawing1.xml', data: enc.encode(drawing) });
-    out.push({ name: 'xl/drawings/_rels/drawing1.xml.rels', data: enc.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-      images.map((im, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${i + 1}.jpeg"/>`).join('') + '</Relationships>') });
-    images.forEach((im, i) => out.push({ name: `xl/media/image${i + 1}.jpeg`, data: im.bytes }));
-  }
-  return makeZip(out);
-}
-// XLSX-END
+// (Excel is exported from SharePoint itself, so the app no longer writes .xlsx files)
 
 
 const DEFAULT_MODEL = 'claude-sonnet-5';
-const DEFAULT_FACILITIES = ['Burgaflex The Netherlands', 'Burgaflex United Kingdom', 'Burgaflex Italy', 'Burgaflex Poland', 'Burgaflex Türkiye', 'Burgaflex China', 'Burgaflex Asia Pacific'];
+const DEFAULT_FACILITIES = ['Burgaflex The Netherlands', 'Burgaflex United Kingdom', 'Burgaflex Italy', 'Burgaflex Poland', 'Burgaflex Türkiye', 'Burgaflex Asia Pacific'];
 const BRANDS = [
   { id: 'burgaflex', label: 'Burgaflex' }, { id: 'designbending', label: 'Design Bending' },
   { id: '3designx', label: '3DesignX' }, { id: 'acfilter', label: 'AC Filter' }, { id: 'heboni', label: 'Hebonilube' },
@@ -460,18 +392,8 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const fmtDate = iso => iso ? iso.split('-').reverse().join('-') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
 const readAsDataURL = file => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(file); });
 const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-async function makeThumb(src, boxW, boxH) { // returns jpeg bytes (2x resolution) + display size in px
-  const img = await loadImg(src), s = Math.min(boxW / img.width, boxH / img.height);
-  const w = Math.round(img.width * s), h = Math.round(img.height * s);
-  const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2;
-  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  const bin = atob(c.toDataURL('image/jpeg', 0.85).split(',')[1]), bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return { bytes, w, h };
-}
 async function fileToJpeg(file) {
   let url = '', img;
   try { url = URL.createObjectURL(file); img = await loadImg(url); }
@@ -702,41 +624,180 @@ $('leads').onclick = async e => {
     await dbDel(del); renderList(); refreshCount(); renderSync(); toast('Report deleted');
   }
 };
-$('exportXlsx').onclick = async () => {
-  if (signedIn()) { toast('Collecting the latest reports...', 0); await syncNow(); }
-  const all = (await dbAll()).sort((a, b) => (a.created || '').localeCompare(b.created || ''));
-  if (!all.length) { toast('There are no reports to download yet.'); return; }
-  if (signedIn()) { toast('Collecting business cards...', 0); for (const r of all) await ensurePhoto(r); }
-  const head = ['Date', 'Contact name', 'Company', 'Business card', 'Role in the company', 'Job title (from card)', 'E-mail', 'Phone', 'Website', 'Address', ...BRANDS.map(b => b.label),
-    'Description', 'Burgaflex Group contact', 'Assigned facility', 'Priority', 'Card status', 'Tablet', 'Recorded by', 'Saved at'];
-  const rows = all.map(r => [fmtDate(r.date), r.name, r.company, (r.cardImage || r.photo) ? '' : 'No card', r.role, r.ocr?.jobTitle || '', r.email, r.ocr?.phone, r.ocr?.website, r.ocr?.address,
-    ...BRANDS.map(b => (r.brands || []).includes(b.id) ? 'x' : ''), r.description, r.contact, r.facility, PRIO[r.priority] || '',
-    STATUS[r.ocr?.status || 'none'][0], r.tablet, r.ownerEmail || '', new Date(r.created).toLocaleString('en-GB')]);
-  const widths = [12, 22, 24, 30, 21, 24, 28, 18, 22, 30, 11, 15, 11, 11, 12, 45, 22, 24, 10, 17, 10, 24, 18];
-  toast('Preparing Excel...', 0);
-  const images = [], rowHeights = {};
-  for (let i = 0; i < all.length; i++) {
-    const src = all[i].cardImage || all[i].photo; if (!src) continue;
-    try { const t = await makeThumb(src, 200, 120); images.push({ row: i + 1, col: 3, ...t }); rowHeights[i + 1] = Math.ceil((t.h + 8) * 0.75); } catch {}
+// ---------- reading an Excel or CSV file, without any library ----------
+async function unzip(file) {                       // only what an .xlsx needs
+  const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
+  let end = buf.length - 22;
+  while (end >= 0 && dv.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error('not a zip');
+  const count = dv.getUint16(end + 10, true);
+  let p = dv.getUint32(end + 16, true);
+  const out = {};
+  for (let i = 0; i < count; i++) {
+    const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), cmtLen = dv.getUint16(p + 32, true);
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true);
+    const local = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nameLen));
+    const lNameLen = dv.getUint16(local + 26, true), lExtraLen = dv.getUint16(local + 28, true);
+    const start = local + 30 + lNameLen + lExtraLen;
+    const raw = buf.subarray(start, start + size);
+    out[name] = { method, raw };
+    p += 46 + nameLen + extraLen + cmtLen;
   }
-  download(`Exhibition visitors ${today()}.xlsx`, new Blob([buildXlsx([head, ...rows], widths, { images, rowHeights })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  toast('Excel downloaded');
+  return out;
+}
+async function entryText(e) {
+  if (!e) return '';
+  if (e.method === 0) return new TextDecoder().decode(e.raw);
+  if (!window.DecompressionStream) throw new Error('This browser cannot open .xlsx files. Save the sheet as CSV and try again.');
+  const ds = new DecompressionStream('deflate-raw');
+  const blob = await new Response(new Blob([e.raw]).stream().pipeThrough(ds)).blob();
+  return blob.text();
+}
+const unxml = t => String(t)
+  .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+  .replace(/&amp;/g, '&');
+const colIndex = ref => { let n = 0; for (const ch of (ref.match(/[A-Z]+/) || ['A'])[0]) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
+const excelDate = n => {                            // Excel serial to yyyy-mm-dd
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000);
+  return isNaN(d) ? '' : d.toISOString().slice(0, 10);
 };
-$('exportBackup').onclick = async () => {
-  const all = await dbAll(), name = (getSettings().tablet || 'tablet').replace(/[^\w-]+/g, '_');
-  download(`backup-${name}-${today()}.json`, new Blob([JSON.stringify({ app: 'burgaflex-beurs', version: 3, records: all })], { type: 'application/json' }));
-  toast('Backup downloaded');
+async function readXlsx(file) {
+  const z = await unzip(file);
+  const sheetName = Object.keys(z).find(n => /^xl\/worksheets\/sheet1\.xml$/.test(n))
+                 || Object.keys(z).find(n => /^xl\/worksheets\/.*\.xml$/.test(n));
+  if (!sheetName) throw new Error('No sheet found in this file.');
+  const shared = [];
+  const sx = await entryText(z['xl/sharedStrings.xml']);
+  for (const m of sx.matchAll(/<si>([\s\S]*?)<\/si>/g)) {
+    shared.push(unxml([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join('')));
+  }
+  const xml = await entryText(z[sheetName]), rows = [];
+  for (const rm of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
+    const cells = [];
+    for (const cm of rm[1].matchAll(/<c([^>]*)>([\s\S]*?)<\/c>|<c([^>]*)\/>/g)) {
+      const attrs = cm[1] || cm[3] || '', body = cm[2] || '';
+      const ref = (attrs.match(/r="([A-Z]+\d+)"/) || [])[1] || '';
+      const type = (attrs.match(/t="(\w+)"/) || [])[1] || 'n';
+      const style = (attrs.match(/s="(\d+)"/) || [])[1];
+      let v = '';
+      if (type === 'inlineStr') v = unxml([...body.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join(''));
+      else {
+        const raw = (body.match(/<v>([\s\S]*?)<\/v>/) || [])[1] || '';
+        v = type === 's' ? (shared[Number(raw)] ?? '') : raw;
+        if (type !== 's' && raw && /^\d+(\.\d+)?$/.test(raw) && Number(raw) > 25569 && Number(raw) < 80000 && style !== undefined) {
+          const asDate = excelDate(Number(raw));    // looks like a date serial
+          if (asDate) v = { num: raw, date: asDate };
+        }
+      }
+      const i = ref ? colIndex(ref) : cells.length;
+      while (cells.length < i) cells.push('');
+      cells[i] = v;
+    }
+    rows.push(cells);
+  }
+  return rows;
+}
+function readCsvText(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ',' || c === ';') { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+// ---------- turning those rows into reports ----------
+const HEADERS = {
+  name: ['contact name', 'name', 'naam', 'contactnaam', 'title', 'contactpersoon'],
+  company: ['company', 'bedrijf', 'firma', 'companyname'],
+  role: ['role in the company', 'role', 'functie', 'rol'],
+  jobTitle: ['job title from card', 'job title', 'jobtitle', 'functietitel'],
+  email: ['e mail', 'email', 'e mail address', 'mail', 'emailaddress'],
+  phone: ['phone', 'telefoon', 'tel', 'telefoonnummer', 'mobile'],
+  website: ['website', 'web', 'url'],
+  address: ['address', 'adres'],
+  description: ['description', 'notes', 'omschrijving', 'opmerkingen', 'remarks'],
+  contact: ['burgaflex group contact', 'contact', 'medewerker', 'owner'],
+  facility: ['assigned facility', 'facility', 'vestiging'],
+  priority: ['priority', 'prioriteit'],
+  date: ['date', 'datum', 'visit date'],
+  tablet: ['tablet', 'device', 'apparaat'],
+  reportId: ['report id', 'reportid'],
 };
-$('importBackupBtn').onclick = () => $('importBackup').click();
-$('importBackup').onchange = async e => {
+const headerKey = h => {
+  const n = norm(h);
+  for (const key in HEADERS) if (HEADERS[key].some(a => norm(a) === n)) return key;
+  return null;
+};
+function rowsToRecords(rows) {
+  const head = (rows[0] || []).map(v => (typeof v === 'object' ? v.date : v) || '');
+  const map = {}, brandCols = {};
+  head.forEach((h, i) => {
+    const k = headerKey(h); if (k) { map[k] = i; return; }
+    const b = BRANDS.find(x => norm(x.label) === norm(h) || norm(x.id) === norm(h));
+    if (b) brandCols[b.id] = i;
+  });
+  if (map.name === undefined && map.company === undefined && map.email === undefined) return null;
+  const val = (row, k) => {
+    const v = map[k] === undefined ? '' : row[map[k]];
+    return (v && typeof v === 'object') ? (k === 'date' ? v.date : v.num) : String(v ?? '').trim();
+  };
+  const out = [];
+  for (const row of rows.slice(1)) {
+    if (!row.some(v => String((v && v.date) || v || '').trim())) continue;
+    const r = blankRecord();
+    r.id = val(row, 'reportId') || r.id;
+    r.name = val(row, 'name'); r.company = val(row, 'company'); r.email = val(row, 'email');
+    r.description = val(row, 'description'); r.contact = val(row, 'contact'); r.facility = val(row, 'facility');
+    r.tablet = val(row, 'tablet') || getSettings().tablet;
+    const role = val(row, 'role'); r.role = ROLES.find(x => norm(x) === norm(role)) || '';
+    const prio = val(row, 'priority'); r.priority = PRIO_BACK[Object.keys(PRIO_BACK).find(k => norm(k) === norm(prio))] || '';
+    const d = val(row, 'date');
+    r.date = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d
+      : /^\d{2}-\d{2}-\d{4}$/.test(d) ? d.split('-').reverse().join('-')
+      : /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(d) ? d.split('/').reverse().map((x, i) => i ? x.padStart(2, '0') : x).join('-')
+      : '';
+    r.brands = BRANDS.filter(b => brandCols[b.id] !== undefined && /^(x|ja|yes|1|true)$/i.test(String(row[brandCols[b.id]] || '').trim())).map(b => b.id);
+    if (!r.brands.length && map.business !== undefined) r.brands = [];
+    r.ocr = { status: 'none', jobTitle: val(row, 'jobTitle'), phone: val(row, 'phone'), website: val(row, 'website'), address: val(row, 'address') };
+    if (!r.name && !r.company && !r.email) continue;
+    out.push(r);
+  }
+  return out;
+}
+// recognise someone already in the list, so importing the same file twice is harmless
+const sameVisitor = r => norm(r.email) || `${norm(r.name)}|${norm(r.company)}`;
+$('importExcelBtn').onclick = () => $('importExcel').click();
+$('importExcel').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  toast('Reading the file...', 0);
   try {
-    const j = JSON.parse(await f.text()); if (!Array.isArray(j.records)) throw 0;
-    const existing = new Set((await dbAll()).map(r => r.id)); let added = 0, updated = 0;
-    for (const r of j.records) { if (!r.id) continue; existing.has(r.id) ? updated++ : added++; await dbPut(signedIn() ? markPending(r) : r); }
-    renderSync(); syncNow();
-    renderList(); toast(`${added} report(s) added, ${updated} updated.`, 4000);
-  } catch { toast('This file is not a valid backup of this form.', 4000); }
+    const rows = /\.csv$/i.test(f.name) ? readCsvText(await f.text()) : await readXlsx(f);
+    const records = rowsToRecords(rows);
+    if (!records) { toast('No columns recognised. The first row should have headings such as Contact name, Company and E-mail.', 8000); return; }
+    if (!records.length) { toast('No rows with a name, company or e-mail address were found.', 6000); return; }
+    if (!confirm(`Add ${records.length} report(s) from this file?`)) { toast(''); return; }
+    const have = await dbAll();
+    const ids = new Set(have.map(r => r.id));
+    const keys = new Set(have.map(sameVisitor));
+    let added = 0, skipped = 0;
+    for (const r of records) {
+      if (ids.has(r.id) || keys.has(sameVisitor(r))) { skipped++; continue; }   // already here
+      keys.add(sameVisitor(r));
+      await dbPut(signedIn() ? markPending(r) : r); added++;
+    }
+    renderList(); refreshCount(); renderSync();
+    toast(`${added} report(s) added${skipped ? `, ${skipped} skipped because they are already in the list` : ''}.`, 5000);
+    syncNow();
+  } catch (err) { toast('Could not read this file: ' + err.message, 8000); }
 };
 
 // ---------- navigation & settings ----------
@@ -761,7 +822,9 @@ $('s_update').onclick = async e => {
 $('openSettings').onclick = () => {
   $('appVersion').textContent = APP_VERSION;
   const s = getSettings(); $('s_tablet').value = s.tablet; $('s_staff').value = (s.staff || []).join('\n');
-  $('s_fac').value = s.facilities.join('\n'); $('s_key').value = s.apiKey; $('s_model').value = s.model; $('settings').showModal();
+  $('s_fac').value = s.facilities.join('\n'); $('s_key').value = s.apiKey; $('s_model').value = s.model;
+  $('keyState').textContent = s.apiKey ? 'A key is stored on this device.' : 'No key stored on this device yet.';
+  $('settings').showModal();
 };
 $('s_cancel').onclick = () => $('settings').close();
 $('s_save').onclick = () => {
@@ -793,7 +856,7 @@ const MS = {
   site:   '',
   list:   'BFX Connect',
 };
-const APP_VERSION = '2026-12-14 · cards';
+const APP_VERSION = '2026-12-14d · BFX Connect';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const listOnly = () => !!(MS.siteId && MS.listId);
 const SCOPES = 'openid profile offline_access User.Read https://graph.microsoft.com/'
